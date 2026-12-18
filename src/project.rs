@@ -1,21 +1,33 @@
 //! Project configuration and framework-specific production build adapters.
 
-use crate::bundle_upload::Routing;
-use anyhow::{bail, Context, Result};
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
+use std::{
+    fmt,
+    fs::OpenOptions,
+    io::Write,
+    path::{Component, Path, PathBuf},
+    process::Command,
+};
+
+use anyhow::{Context, Result, bail};
 use serde_json::Value;
-use std::fmt;
-use std::fs::OpenOptions;
-use std::io::Write;
-use std::path::{Component, Path, PathBuf};
-use std::process::Command;
-use toml_edit::{value, Array, DocumentMut, Item, Table};
+use toml_edit::{Array, DocumentMut, Item, Table, value};
+
+use crate::bundle_upload::Routing;
 
 const CONFIG_FILE: &str = "maypop.toml";
+const USERNS_BWRAP: &str = "/usr/local/bin/maypop-userns-bwrap";
 
-/// What the Maypop SDK keeps for one machine, as patterns in
-/// `.maypop/.gitignore`. An app initialized now gets an SDK (1.3 or later) that
-/// keeps all of it under `local/`; `kv-policy.json` and `publish/` stay committed,
-/// since the platform reads them from the app's source.
+#[cfg(test)]
+thread_local! {
+    static USERNS_BWRAP_PATH: std::cell::RefCell<Option<PathBuf>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// What the Maypop SDK (1.3 or later) keeps for one machine, as patterns in
+/// `.maypop/.gitignore`. `kv-policy.json` and `publish/` stay committed, since
+/// the platform reads them from the app's source.
 const MAYPOP_LOCAL_PATTERNS: &[&str] = &["/local/"];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -85,11 +97,14 @@ impl ContentRating {
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct AppConfig {
+    pub(crate) languages: Option<Vec<String>>,
+    pub(crate) language_neutral: Option<bool>,
     pub(crate) name: Option<String>,
     pub(crate) description: Option<String>,
     pub(crate) visibility: Option<String>,
     pub(crate) link_access: Option<String>,
     pub(crate) allow_remixing: Option<bool>,
+    pub(crate) remix_only: Option<bool>,
     pub(crate) content_rating: Option<ContentRating>,
     pub(crate) tags: Option<Vec<String>>,
     pub(crate) thumbnail: Option<PathBuf>,
@@ -111,97 +126,15 @@ pub(crate) struct BuildPlan {
     pub(crate) routing: Routing,
 }
 
-/// Create `maypop.toml` without replacing existing project configuration.
-pub(crate) fn create_config(repository: &Path, app: Option<&AppConfig>) -> Result<PathBuf> {
-    let path = repository.join(CONFIG_FILE);
-    if path.exists() {
-        load_config(repository)?;
-        let mut document = read_document(&path)?;
-        if document.get("app").is_none() {
-            if let Some(app) = app {
-                document["app"] = Item::Table(app_table(app));
-                std::fs::write(&path, document.to_string())
-                    .with_context(|| format!("could not update {}", path.display()))?;
-            }
-        } else {
-            parse_app_config(&document)?;
-        }
-        return Ok(path);
-    }
-    let framework = detect_framework(repository)?.unwrap_or(Framework::Auto);
-    let mut document = DocumentMut::new();
-    if let Some(app) = app {
-        document["app"] = Item::Table(app_table(app));
-    }
-    let mut build = Table::new();
-    build["framework"] = value(framework.to_string());
-    document["build"] = Item::Table(build);
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&path)
-        .with_context(|| format!("could not create {}", path.display()))?;
-    file.write_all(document.to_string().as_bytes())?;
-    Ok(path)
-}
-
-/// Keep the Maypop SDK's files for one machine out of Git with a
-/// `.maypop/.gitignore`, so the repository's own `.gitignore` stays as it is. Adds
-/// only the patterns it is missing, keeping everything already there.
-pub(crate) fn ignore_maypop_local(repository: &Path) -> Result<()> {
-    let directory = repository.join(".maypop");
-    std::fs::create_dir_all(&directory)
-        .with_context(|| format!("could not create {}", directory.display()))?;
-    let path = directory.join(".gitignore");
-    let existing = match std::fs::read_to_string(&path) {
-        Ok(contents) => contents,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(error) => {
-            return Err(error).with_context(|| format!("could not read {}", path.display()))
-        }
-    };
-    let present: Vec<&str> = existing.lines().map(str::trim).collect();
-    let missing: Vec<&str> = MAYPOP_LOCAL_PATTERNS
-        .iter()
-        .copied()
-        // An unanchored entry already covers the top-level path.
-        .filter(|pattern| !present.contains(pattern) && !present.contains(&&pattern[1..]))
-        .collect();
-    if missing.is_empty() {
-        return Ok(());
-    }
-    let mut contents = existing;
-    if !contents.is_empty() && !contents.ends_with('\n') {
-        contents.push('\n');
-    }
-    if contents.is_empty() {
-        contents.push_str("# Maypop SDK files for this machine\n");
-    }
-    for pattern in missing {
-        contents.push_str(pattern);
-        contents.push('\n');
-    }
-    std::fs::write(&path, contents).with_context(|| format!("could not update {}", path.display()))
-}
-
-/// Read the optional declarative app metadata from `maypop.toml`.
-pub(crate) fn app_config(repository: &Path) -> Result<Option<AppConfig>> {
-    let path = repository.join(CONFIG_FILE);
-    let document = read_document(&path)?;
-    parse_app_config(&document)
-}
-
-/// Read app metadata when the repository already has a `maypop.toml`.
-pub(crate) fn existing_app_config(repository: &Path) -> Result<Option<AppConfig>> {
-    let path = repository.join(CONFIG_FILE);
-    if !path.exists() {
-        return Ok(None);
-    }
-    app_config(repository)
+/// Network policy for a sandboxed build command.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum BuildNetwork {
+    Shared,
+    Isolated,
 }
 
 /// Resolve the configured adapter, run its build, and validate its output.
-pub(crate) fn build(repository: &Path) -> Result<BuildPlan> {
+pub(crate) fn build(repository: &Path, sandbox_build: bool) -> Result<BuildPlan> {
     let config = load_config(repository)?;
     let framework = match config.build.framework {
         Framework::Auto => detect_framework(repository)?.context(
@@ -224,9 +157,8 @@ pub(crate) fn build(repository: &Path) -> Result<BuildPlan> {
             .split_first()
             .context("build.command in maypop.toml cannot be empty")?;
         println!("Building with {}...", command.join(" "));
-        let status = Command::new(program)
-            .args(args)
-            .current_dir(repository)
+        let network = build_network_for_framework(framework);
+        let status = sandboxed_build(program, args, repository, sandbox_build, network)?
             .status()
             .with_context(|| format!("could not run {program}"))?;
         if !status.success() {
@@ -345,124 +277,6 @@ fn load_config(repository: &Path) -> Result<ProjectConfig> {
     })
 }
 
-fn read_document(path: &Path) -> Result<DocumentMut> {
-    let raw = std::fs::read_to_string(path)
-        .with_context(|| format!("could not read {}; run `maypop init`", path.display()))?;
-    raw.parse::<DocumentMut>()
-        .with_context(|| format!("invalid {}", path.display()))
-}
-
-fn app_table(app: &AppConfig) -> Table {
-    let mut table = Table::new();
-    if let Some(name) = &app.name {
-        table["name"] = value(name);
-    }
-    if let Some(description) = &app.description {
-        table["description"] = value(description);
-    }
-    if let Some(visibility) = &app.visibility {
-        table["visibility"] = value(visibility);
-    }
-    if let Some(link_access) = &app.link_access {
-        table["link_access"] = value(link_access);
-    }
-    if let Some(allow_remixing) = app.allow_remixing {
-        table["allow_remixing"] = value(allow_remixing);
-    }
-    if let Some(rating) = app.content_rating {
-        table["content_rating"] = value(rating.as_str());
-    }
-    if let Some(tags) = &app.tags {
-        let mut array = Array::new();
-        for tag in tags {
-            array.push(tag);
-        }
-        table["tags"] = value(array);
-    }
-    if let Some(thumbnail) = &app.thumbnail {
-        table["thumbnail"] = value(thumbnail.to_string_lossy().as_ref());
-    }
-    table
-}
-
-fn parse_app_config(document: &DocumentMut) -> Result<Option<AppConfig>> {
-    let Some(app) = document.get("app") else {
-        return Ok(None);
-    };
-    let app = app
-        .as_table()
-        .context("maypop.toml [app] must be a table")?;
-    let string = |name: &str| -> Result<Option<String>> {
-        app.get(name)
-            .map(|item| {
-                item.as_str()
-                    .map(str::to_string)
-                    .with_context(|| format!("maypop.toml app.{name} must be a string"))
-            })
-            .transpose()
-    };
-    let boolean = |name: &str| -> Result<Option<bool>> {
-        app.get(name)
-            .map(|item| {
-                item.as_bool()
-                    .with_context(|| format!("maypop.toml app.{name} must be a boolean"))
-            })
-            .transpose()
-    };
-    let name = string("name")?;
-    if name.as_ref().is_some_and(|name| name.trim().is_empty()) {
-        bail!("maypop.toml app.name cannot be empty");
-    }
-    let visibility = string("visibility")?;
-    if visibility
-        .as_deref()
-        .is_some_and(|value| !matches!(value, "private" | "unlisted" | "public"))
-    {
-        bail!("maypop.toml app.visibility must be private, unlisted, or public");
-    }
-    let link_access = string("link_access")?;
-    if link_access
-        .as_deref()
-        .is_some_and(|value| !matches!(value, "request" | "view" | "use"))
-    {
-        bail!("maypop.toml app.link_access must be request, view, or use");
-    }
-    let tags = app
-        .get("tags")
-        .map(|item| {
-            let values = item
-                .as_array()
-                .context("maypop.toml app.tags must be an array of strings")?;
-            values
-                .iter()
-                .map(|value| {
-                    value
-                        .as_str()
-                        .map(str::to_string)
-                        .context("maypop.toml app.tags must contain only strings")
-                })
-                .collect::<Result<Vec<_>>>()
-        })
-        .transpose()?;
-    let thumbnail = string("thumbnail")?.map(PathBuf::from);
-    if let Some(thumbnail) = &thumbnail {
-        require_safe_relative_path(thumbnail, "app.thumbnail")?;
-    }
-    Ok(Some(AppConfig {
-        name,
-        description: string("description")?,
-        visibility,
-        link_access,
-        allow_remixing: boolean("allow_remixing")?,
-        content_rating: string("content_rating")?
-            .as_deref()
-            .map(ContentRating::parse)
-            .transpose()?,
-        tags,
-        thumbnail,
-    }))
-}
-
 fn detect_framework(repository: &Path) -> Result<Option<Framework>> {
     let package_path = repository.join("package.json");
     if package_path.is_file() {
@@ -510,6 +324,24 @@ impl PackageManager {
     }
 }
 
+pub(crate) fn dev(args: Vec<String>) -> anyhow::Result<()> {
+    crate::functions::build_local(false)?;
+    let manager = package_manager(&std::env::current_dir()?);
+    let mut command = std::process::Command::new(match manager {
+        PackageManager::Pnpm => "pnpm",
+        PackageManager::Yarn => "yarn",
+        PackageManager::Bun => "bun",
+        PackageManager::Npm => "npm",
+    });
+    crate::credentials::strip_credentials(&mut command);
+    command.args(["run", "dev"]);
+    if matches!(manager, PackageManager::Npm) {
+        command.arg("--");
+    }
+    anyhow::ensure!(command.args(args).status()?.success(), "dev server failed");
+    Ok(())
+}
+
 fn package_manager(repository: &Path) -> PackageManager {
     if let Ok(raw) = std::fs::read(repository.join("package.json")) {
         if let Ok(package) = serde_json::from_slice::<Value>(&raw) {
@@ -539,6 +371,173 @@ fn package_manager(repository: &Path) -> PackageManager {
     }
 }
 
+/// The shelf name inside a `/_shelf/<name>` thumbnail. Every segment is a
+/// plain name: none is empty, `.`, or `..`.
+pub(crate) fn shelf_thumbnail_name(value: &str) -> Option<&str> {
+    let name = value.strip_prefix("/_shelf/")?;
+    let named = !name.is_empty()
+        && !name.contains('\\')
+        && !name.contains('\0')
+        && name
+            .split('/')
+            .all(|segment| !segment.is_empty() && segment != "." && segment != "..");
+    named.then_some(name)
+}
+
+/// Next.js builds may fetch Google Fonts via `next/font/google`; all other
+/// framework builds and function bundles run with network isolation.
+fn build_network_for_framework(framework: Framework) -> BuildNetwork {
+    if framework == Framework::Next {
+        BuildNetwork::Shared
+    } else {
+        BuildNetwork::Isolated
+    }
+}
+
+pub(crate) fn sandboxed_build(
+    program: &str,
+    args: &[String],
+    repository: &Path,
+    sandbox_build: bool,
+    network: BuildNetwork,
+) -> Result<Command> {
+    if sandbox_build && !userns_bwrap_ready() {
+        bail!("Eve builds need the setuid helper {USERNS_BWRAP}");
+    }
+    let mut cmd = if sandbox_build {
+        helper_build_command(program, args, repository, network)
+    } else {
+        let mut cmd = Command::new(program);
+        cmd.args(args);
+        cmd
+    };
+    cmd.current_dir(repository);
+    crate::credentials::strip_credentials(&mut cmd);
+    Ok(cmd)
+}
+
+fn userns_bwrap_ready() -> bool {
+    #[cfg(all(unix, test))]
+    if let Some(path) = USERNS_BWRAP_PATH.with(|slot| slot.borrow().clone()) {
+        return userns_helper_is_setuid(&path);
+    }
+    #[cfg(unix)]
+    {
+        userns_helper_is_setuid(Path::new(USERNS_BWRAP))
+    }
+    #[cfg(not(unix))]
+    {
+        false
+    }
+}
+
+#[cfg(unix)]
+fn userns_helper_is_setuid(path: &Path) -> bool {
+    let Ok(meta) = path.metadata() else {
+        return false;
+    };
+    meta.is_file() && meta.permissions().mode() & 0o4000 != 0
+}
+
+#[cfg(test)]
+fn set_userns_bwrap_path(path: Option<PathBuf>) {
+    USERNS_BWRAP_PATH.with(|slot| *slot.borrow_mut() = path);
+}
+
+fn helper_build_command(
+    program: &str,
+    args: &[String],
+    repository: &Path,
+    network: BuildNetwork,
+) -> Command {
+    let mut cmd = Command::new(USERNS_BWRAP);
+    cmd.args(helper_build_args(program, args, repository, network));
+    cmd
+}
+
+fn normalize_deny_path(path: &Path) -> Option<String> {
+    let absolute = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir().ok()?.join(path)
+    };
+    let mut normalized = PathBuf::new();
+    for component in absolute.components() {
+        match component {
+            Component::Prefix(prefix) => normalized.push(prefix.as_os_str()),
+            Component::RootDir => normalized.push(component.as_os_str()),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                normalized.pop();
+            }
+            Component::Normal(part) => normalized.push(part),
+        }
+    }
+    let text = normalized.to_str()?;
+    if text.starts_with('/') && text != "/" {
+        Some(text.to_string())
+    } else {
+        None
+    }
+}
+
+fn dynamic_deny_paths(repository: &Path) -> Vec<String> {
+    let mut candidates = crate::credentials::config_deny_dirs();
+    let repo_abs = if repository.is_absolute() {
+        Some(repository.to_path_buf())
+    } else {
+        std::env::current_dir().ok().map(|cwd| cwd.join(repository))
+    };
+    if let Some(mcp_dir) = repo_abs
+        .as_deref()
+        .and_then(Path::parent)
+        .map(|parent| parent.join(".maypop-mcp"))
+        .filter(|path| path.symlink_metadata().is_ok())
+    {
+        candidates.push(mcp_dir);
+    }
+    let mut denies = Vec::new();
+    for candidate in candidates {
+        if let Some(normalized) = normalize_deny_path(&candidate) {
+            if !denies.contains(&normalized) {
+                denies.push(normalized);
+            }
+        }
+    }
+    denies
+}
+
+fn helper_build_args(
+    program: &str,
+    args: &[String],
+    repository: &Path,
+    network: BuildNetwork,
+) -> Vec<String> {
+    let mut out = vec!["--cwd".into(), repository.display().to_string()];
+    if network == BuildNetwork::Isolated {
+        out.push("--unshare-net".into());
+    }
+    for deny in dynamic_deny_paths(repository) {
+        out.push("--deny".into());
+        out.push(deny);
+    }
+    out.extend([
+        "--setenv".into(),
+        "PATH".into(),
+        "/usr/local/bin:/usr/bin:/bin".into(),
+        "--setenv".into(),
+        "HOME".into(),
+        "/tmp/home".into(),
+        "--setenv".into(),
+        "MAYPOP_AGENT_SANDBOX_INNER".into(),
+        "1".into(),
+        "--".into(),
+        program.into(),
+    ]);
+    out.extend(args.iter().cloned());
+    out
+}
+
 fn require_safe_relative_path(path: &Path, field: &str) -> Result<()> {
     if path.as_os_str().is_empty() || path.is_absolute() {
         bail!("{field} must be a relative path");
@@ -558,208 +557,9 @@ fn strings(values: &[&str]) -> Vec<String> {
     values.iter().map(|value| (*value).to_string()).collect()
 }
 
+mod config;
+use config::*;
+pub(crate) use config::{app_config, create_config, existing_app_config, ignore_maypop_local};
+
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn init_ignores_maypop_machine_files_in_maypop_only() {
-        let directory =
-            std::env::temp_dir().join(format!("maypop-ignore-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(directory.join(".maypop/publish")).unwrap();
-        let git = |args: &[&str]| {
-            std::process::Command::new("git")
-                .args(args)
-                .current_dir(&directory)
-                .output()
-                .unwrap()
-        };
-        assert!(git(&["init", "-q"]).status.success());
-        std::fs::write(directory.join(".gitignore"), "node_modules\n").unwrap();
-
-        ignore_maypop_local(&directory).unwrap();
-        let first = std::fs::read_to_string(directory.join(".maypop/.gitignore")).unwrap();
-        ignore_maypop_local(&directory).unwrap();
-
-        let root = std::fs::read_to_string(directory.join(".gitignore")).unwrap();
-        let scoped = std::fs::read_to_string(directory.join(".maypop/.gitignore")).unwrap();
-        let ignored = |path: &str| git(&["check-ignore", "-q", path]).status.success();
-        let checks = [
-            ".maypop/local/dev.json",
-            ".maypop/local/.lock",
-            ".maypop/kv-policy.json",
-            ".maypop/publish/index.html",
-        ]
-        .map(|path| (path, ignored(path)));
-        std::fs::remove_dir_all(&directory).unwrap();
-
-        assert_eq!(root, "node_modules\n");
-        assert_eq!(first, "# Maypop SDK files for this machine\n/local/\n");
-        assert_eq!(scoped, first);
-        assert_eq!(
-            checks,
-            [
-                (".maypop/local/dev.json", true),
-                (".maypop/local/.lock", true),
-                (".maypop/kv-policy.json", false),
-                (".maypop/publish/index.html", false),
-            ]
-        );
-    }
-
-    #[test]
-    fn init_keeps_an_existing_maypop_gitignore() {
-        let directory =
-            std::env::temp_dir().join(format!("maypop-ignore-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(directory.join(".maypop")).unwrap();
-        std::fs::write(directory.join(".maypop/.gitignore"), "kv.json").unwrap();
-        ignore_maypop_local(&directory).unwrap();
-        let scoped = std::fs::read_to_string(directory.join(".maypop/.gitignore")).unwrap();
-        std::fs::write(directory.join(".maypop/.gitignore"), "local/\n").unwrap();
-        ignore_maypop_local(&directory).unwrap();
-        let unanchored = std::fs::read_to_string(directory.join(".maypop/.gitignore")).unwrap();
-        std::fs::remove_dir_all(&directory).unwrap();
-
-        assert_eq!(scoped, "kv.json\n/local/\n");
-        assert_eq!(unanchored, "local/\n");
-    }
-
-    #[test]
-    fn framework_detection_prefers_the_framework_package() {
-        let package = serde_json::json!({
-            "dependencies": {"next": "16"},
-            "devDependencies": {"vite": "8"}
-        });
-        assert!(has_dependency(&package, "next"));
-        assert!(has_dependency(&package, "vite"));
-        assert!(!has_dependency(&package, "@rsbuild/core"));
-    }
-
-    #[test]
-    fn adapters_define_framework_specific_outputs_and_routing() {
-        let repository = Path::new("/tmp/project-with-no-lockfile");
-        let vite = adapter(Framework::Vite, repository).unwrap();
-        assert_eq!(vite.output, Path::new("dist"));
-        assert_eq!(vite.routing, Routing::Spa);
-
-        let next = adapter(Framework::Next, repository).unwrap();
-        assert_eq!(next.output, Path::new("out"));
-        assert_eq!(next.routing, Routing::StaticPages);
-    }
-
-    #[test]
-    fn output_paths_cannot_escape_the_repository() {
-        assert!(require_safe_relative_path(Path::new("dist"), "output").is_ok());
-        assert!(require_safe_relative_path(Path::new("../dist"), "output").is_err());
-        assert!(require_safe_relative_path(Path::new("/tmp/dist"), "output").is_err());
-    }
-
-    #[test]
-    fn init_configuration_records_the_detected_adapter() {
-        let directory =
-            std::env::temp_dir().join(format!("maypop-project-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&directory).unwrap();
-        std::fs::write(
-            directory.join("package.json"),
-            r#"{"devDependencies":{"@rsbuild/core":"2"}}"#,
-        )
-        .unwrap();
-
-        let app = AppConfig {
-            name: Some("Rsbuild example".into()),
-            description: Some("An example app".into()),
-            visibility: Some("private".into()),
-            link_access: Some("request".into()),
-            allow_remixing: Some(true),
-            content_rating: Some(ContentRating::General),
-            tags: Some(vec!["example".into()]),
-            thumbnail: None,
-        };
-        let path = create_config(&directory, Some(&app)).unwrap();
-        assert_eq!(
-            std::fs::read_to_string(path).unwrap(),
-            concat!(
-                "[app]\n",
-                "name = \"Rsbuild example\"\n",
-                "description = \"An example app\"\n",
-                "visibility = \"private\"\n",
-                "link_access = \"request\"\n",
-                "allow_remixing = true\n",
-                "content_rating = \"general\"\n",
-                "tags = [\"example\"]\n",
-                "\n[build]\n",
-                "framework = \"rsbuild\"\n",
-            )
-        );
-        assert_eq!(
-            load_config(&directory).unwrap().build.framework,
-            Framework::Rsbuild
-        );
-        assert_eq!(app_config(&directory).unwrap(), Some(app));
-
-        std::fs::remove_dir_all(directory).unwrap();
-    }
-
-    #[test]
-    fn existing_app_configuration_is_not_rewritten() {
-        let directory =
-            std::env::temp_dir().join(format!("maypop-project-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&directory).unwrap();
-        let path = directory.join(CONFIG_FILE);
-        let original = concat!(
-            "# Keep this comment and ordering.\n",
-            "[build]\n",
-            "framework = \"static\"\n",
-            "\n[app]\n",
-            "visibility = \"unlisted\"\n",
-            "name = \"Configured app\"\n",
-        );
-        std::fs::write(&path, original).unwrap();
-
-        let configured = existing_app_config(&directory).unwrap().unwrap();
-        assert_eq!(configured.name.as_deref(), Some("Configured app"));
-        assert_eq!(configured.visibility.as_deref(), Some("unlisted"));
-
-        let replacement = AppConfig {
-            name: Some("CLI override".into()),
-            visibility: Some("public".into()),
-            ..AppConfig::default()
-        };
-        create_config(&directory, Some(&replacement)).unwrap();
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
-
-        std::fs::remove_dir_all(directory).unwrap();
-    }
-
-    #[test]
-    fn content_rating_accepts_known_values_and_rejects_unknown_values() {
-        for (raw, expected) in [
-            ("general", ContentRating::General),
-            ("mature", ContentRating::Mature),
-        ] {
-            let document = format!("[app]\ncontent_rating = \"{raw}\"\n")
-                .parse()
-                .unwrap();
-            assert_eq!(
-                parse_app_config(&document).unwrap().unwrap().content_rating,
-                Some(expected)
-            );
-        }
-        let document = "[app]\ncontent_rating = \"adult\"\n".parse().unwrap();
-        let error = parse_app_config(&document).unwrap_err().to_string();
-        assert!(
-            error.contains("app.content_rating must be general or mature"),
-            "{error}"
-        );
-        let document = "[app]\ncontent_rating = 18\n".parse().unwrap();
-        assert!(parse_app_config(&document)
-            .unwrap_err()
-            .to_string()
-            .contains("app.content_rating must be a string"));
-        let document = "[app]\nname = \"app\"\n".parse().unwrap();
-        assert_eq!(
-            parse_app_config(&document).unwrap().unwrap().content_rating,
-            None
-        );
-    }
-}
+mod tests;

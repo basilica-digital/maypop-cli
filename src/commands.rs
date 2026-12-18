@@ -1,7 +1,8 @@
 //! Command definitions for Maypop product and administrative workflows.
 
-use clap::{Parser, Subcommand, ValueEnum};
 use std::path::PathBuf;
+
+use clap::{Parser, Subcommand, ValueEnum};
 
 #[derive(Parser)]
 #[command(name = "maypop")]
@@ -31,6 +32,9 @@ pub(crate) struct Cli {
         global = true
     )]
     pub(crate) token: Option<String>,
+
+    #[arg(long = "token-fd", global = true, hide = true)]
+    pub(crate) token_fd: Option<i32>,
 
     #[command(subcommand)]
     pub(crate) command: Commands,
@@ -67,11 +71,26 @@ pub(crate) enum Commands {
         #[command(subcommand)]
         command: ReferenceCommands,
     },
+    /// Launch this project's framework dev script
+    Dev {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    Functions {
+        #[arg(long, global = true)]
+        app: Option<uuid::Uuid>,
+        #[arg(long, global = true)]
+        json: bool,
+        #[command(subcommand)]
+        command: crate::functions::Command,
+    },
     /// Build the app and publish it with the current Git HEAD
     Publish {
         /// Optional release note for this version
         #[arg(long)]
         changelog: Option<String>,
+        #[arg(long = "sandbox-build", hide = true)]
+        sandbox_build: bool,
     },
     /// Move the Git remote onto this app's repository and push HEAD
     Migrate,
@@ -92,6 +111,17 @@ pub(crate) enum Commands {
         json: bool,
         #[command(subcommand)]
         command: DataCommands,
+    },
+    /// Manage an app’s products and review proposals
+    Products {
+        /// App id. Defaults to the app this repository is connected to
+        #[arg(long, global = true)]
+        app: Option<uuid::Uuid>,
+        /// Print machine-readable JSON
+        #[arg(long, global = true)]
+        json: bool,
+        #[command(subcommand)]
+        command: crate::products::ProductCommands,
     },
     /// Show backend health and the authenticated account
     Status,
@@ -181,41 +211,6 @@ pub(crate) enum Commands {
         bundle_entry: String,
     },
     #[cfg(feature = "admin")]
-    /// Assess the quality of a public app
-    Quality {
-        /// The app ID (UUID)
-        id: String,
-        /// Force re-grading, ignoring any cached score
-        #[arg(short, long)]
-        recompute: bool,
-    },
-    #[cfg(feature = "admin")]
-    /// Audit the visual quality of a public app.
-    ///
-    /// Renders the app's current bundle to a screenshot on the server and
-    /// runs a vision model over it, returning a structured UI/UX design
-    /// critique (per-principle scores, justifications, and improvements).
-    VisualQuality {
-        /// The app ID (UUID)
-        id: String,
-        /// Viewport width in CSS pixels (default 1280)
-        #[arg(long)]
-        width: Option<u32>,
-        /// Viewport height in CSS pixels (default 800)
-        #[arg(long)]
-        height: Option<u32>,
-        /// Audit the full scrollable page, not just the viewport
-        #[arg(long)]
-        full_page: bool,
-        /// Force re-grading, ignoring any cached audit
-        #[arg(short, long)]
-        recompute: bool,
-        /// Vision model to grade with: a tier name ("fast"/"smart") or a raw
-        /// provider model id. Defaults to the "smart" tier server-side.
-        #[arg(short, long)]
-        model: Option<String>,
-    },
-    #[cfg(feature = "admin")]
     /// Save a PNG screenshot of a public app.
     ///
     /// Renders the app's current bundle on the server (static preview —
@@ -255,105 +250,6 @@ pub(crate) enum AppCommands {
 }
 
 #[derive(Subcommand)]
-pub(crate) enum DataCommands {
-    /// KV entries for this app
-    Kv {
-        #[command(subcommand)]
-        command: KvCommands,
-    },
-    /// Drive files for this app
-    Drive {
-        #[command(subcommand)]
-        command: DriveCommands,
-    },
-}
-
-#[derive(Subcommand)]
-pub(crate) enum KvCommands {
-    /// List one page of keys
-    Ls {
-        /// Return only keys that start with this prefix
-        #[arg(long)]
-        prefix: Option<String>,
-        /// Page size, from 1 to 100. The server default is 50
-        #[arg(long)]
-        limit: Option<u32>,
-        /// Cursor printed by the previous page
-        #[arg(long)]
-        cursor: Option<String>,
-    },
-    /// Print one KV value
-    Get {
-        /// Entry key
-        #[arg(allow_hyphen_values = true)]
-        key: String,
-    },
-    /// Set one KV value. Prints the change unless `--yes` is passed
-    Set {
-        /// Entry key
-        #[arg(allow_hyphen_values = true)]
-        key: String,
-        /// JSON value, or @file to read JSON from a file
-        #[arg(allow_hyphen_values = true)]
-        value: String,
-        /// Apply the change. Without this flag, the command only prints it
-        #[arg(long)]
-        yes: bool,
-    },
-    /// Delete one KV key. Prints the entry unless `--yes` is passed
-    Rm {
-        /// Entry key. This deletes that key only, never a prefix
-        #[arg(allow_hyphen_values = true)]
-        key: String,
-        /// Apply the delete. Without this flag, the command only prints it
-        #[arg(long)]
-        yes: bool,
-    },
-}
-
-#[derive(Subcommand)]
-pub(crate) enum DriveCommands {
-    /// List one page of Drive files
-    Ls {
-        /// Return only names that start with this prefix
-        #[arg(long)]
-        prefix: Option<String>,
-        /// Page size, from 1 to 100. The server default is 50
-        #[arg(long)]
-        limit: Option<u32>,
-        /// Cursor printed by the previous page
-        #[arg(long)]
-        cursor: Option<String>,
-    },
-    /// Download one Drive file
-    Get {
-        /// File name
-        name: String,
-        /// Write the bytes here instead of stdout
-        #[arg(short, long)]
-        output: Option<PathBuf>,
-    },
-    /// Add one Drive row under a name. Prints the change unless `--yes` is passed
-    Put {
-        /// Local file to upload
-        file: PathBuf,
-        /// Drive name. Defaults to the local file name. Adds a row; it does not replace one
-        name: Option<String>,
-        /// Upload and file it. Without this flag, the command only prints the change
-        #[arg(long)]
-        yes: bool,
-    },
-    /// Delete every live row with one Drive name. Prints how many unless `--yes` is passed
-    Rm {
-        /// File name. Every live row with this exact name is removed. Not a prefix
-        name: String,
-        /// Apply the delete. Without this flag, the command only prints it
-        #[arg(long)]
-        yes: bool,
-    },
-}
-
-#[derive(Subcommand)]
 pub(crate) enum ProfileCommands {
     /// List saved profiles
     List,
@@ -365,80 +261,6 @@ pub(crate) enum ProfileCommands {
     },
 }
 
-#[derive(Subcommand)]
-pub(crate) enum AiCommands {
-    /// Generate a PNG image
-    Image {
-        /// Description of the image to generate
-        #[arg(long)]
-        prompt: String,
-        /// Destination PNG path
-        #[arg(short, long)]
-        output: PathBuf,
-        /// Generation tier
-        #[arg(long, value_enum, default_value = "fast")]
-        tier: ImageTier,
-        /// Resolution preset or WIDTHxHEIGHT pixels
-        #[arg(long, default_value = "2K")]
-        size: String,
-        /// Replace an existing destination file
-        #[arg(long)]
-        force: bool,
-    },
-    /// Generate an MP3 or WAV audio file
-    Audio {
-        /// Description of the audio to generate
-        #[arg(long)]
-        prompt: String,
-        /// Destination .mp3 or .wav path
-        #[arg(short, long)]
-        output: PathBuf,
-        /// Audio format; defaults to the destination extension
-        #[arg(long, value_enum)]
-        format: Option<AudioFormat>,
-        /// Replace an existing destination file
-        #[arg(long)]
-        force: bool,
-    },
-    /// Generate an MP4 video
-    Video {
-        /// Description of the scene, motion, camera, and sound
-        #[arg(long)]
-        prompt: String,
-        /// Destination MP4 path
-        #[arg(short, long)]
-        output: PathBuf,
-        /// Generation model
-        #[arg(long, value_enum, default_value = "fast")]
-        model: VideoModel,
-        /// Duration in seconds; fast supports up to 15, quality up to 30
-        #[arg(long, default_value_t = 5, value_parser = clap::value_parser!(u32).range(4..=30))]
-        duration: u32,
-        /// Output resolution
-        #[arg(long, value_enum, default_value = "720p")]
-        resolution: VideoResolution,
-        /// Output aspect ratio
-        #[arg(long, value_enum, default_value = "16:9")]
-        ratio: VideoRatio,
-        /// Include synchronized audio
-        #[arg(long)]
-        generate_audio: bool,
-        /// Optional deterministic provider seed
-        #[arg(long)]
-        seed: Option<i32>,
-        /// Replace an existing destination file
-        #[arg(long)]
-        force: bool,
-    },
-}
-
-#[derive(Clone, Copy, Default, PartialEq, Eq, ValueEnum)]
-pub(crate) enum ImageTier {
-    #[default]
-    Fast,
-    Quality,
-}
-
 impl ImageTier {
     pub(crate) fn as_str(self) -> &'static str {
         match self {
@@ -446,12 +268,6 @@ impl ImageTier {
             Self::Quality => "quality",
         }
     }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
-pub(crate) enum AudioFormat {
-    Mp3,
-    Wav,
 }
 
 impl AudioFormat {
@@ -463,13 +279,6 @@ impl AudioFormat {
     }
 }
 
-#[derive(Clone, Copy, Default, PartialEq, Eq, ValueEnum)]
-pub(crate) enum VideoModel {
-    #[default]
-    Fast,
-    Quality,
-}
-
 impl VideoModel {
     pub(crate) fn as_str(self) -> &'static str {
         match self {
@@ -479,15 +288,6 @@ impl VideoModel {
     }
 }
 
-#[derive(Clone, Copy, Default, PartialEq, Eq, ValueEnum)]
-pub(crate) enum VideoResolution {
-    #[value(name = "480p")]
-    P480,
-    #[default]
-    #[value(name = "720p")]
-    P720,
-}
-
 impl VideoResolution {
     pub(crate) fn as_str(self) -> &'static str {
         match self {
@@ -495,23 +295,6 @@ impl VideoResolution {
             Self::P720 => "720p",
         }
     }
-}
-
-#[derive(Clone, Copy, Default, PartialEq, Eq, ValueEnum)]
-pub(crate) enum VideoRatio {
-    #[default]
-    #[value(name = "16:9")]
-    SixteenNine,
-    #[value(name = "9:16")]
-    NineSixteen,
-    #[value(name = "4:3")]
-    FourThree,
-    #[value(name = "3:4")]
-    ThreeFour,
-    #[value(name = "1:1")]
-    OneOne,
-    #[value(name = "21:9")]
-    TwentyOneNine,
 }
 
 impl VideoRatio {
@@ -525,72 +308,6 @@ impl VideoRatio {
             Self::TwentyOneNine => "21:9",
         }
     }
-}
-
-#[derive(Subcommand)]
-pub(crate) enum McpCommands {
-    /// List MCP servers connected to your account
-    List {
-        /// Print the API response as JSON
-        #[arg(long)]
-        json: bool,
-    },
-    /// Connect a custom MCP server to your account
-    Connect {
-        /// Account-local name for the server
-        name: String,
-        /// HTTPS MCP endpoint
-        url: String,
-        /// Read an HTTP header from an environment variable (HEADER=ENV_VAR)
-        #[arg(long = "header-env", value_name = "HEADER=ENV_VAR")]
-        header_env: Vec<String>,
-    },
-    /// Disconnect an MCP server from your account
-    Disconnect {
-        /// Integration ID or unique name
-        integration: String,
-    },
-    /// Show live tool documentation and input schemas
-    #[command(visible_alias = "docs")]
-    Tools {
-        /// Integration ID or unique name
-        integration: String,
-        /// Test through the current app's linked integration
-        #[arg(long)]
-        app: bool,
-        /// Print the unmodified MCP tool-list result as JSON
-        #[arg(long)]
-        json: bool,
-    },
-    /// Invoke a tool and print its raw MCP result
-    Call {
-        /// Integration ID or unique name
-        integration: String,
-        /// Tool name from `maypop mcp tools`
-        tool: String,
-        /// JSON object matching the tool's input schema
-        #[arg(long, default_value = "{}", value_name = "JSON")]
-        arguments: String,
-        /// Test through the current app's linked integration
-        #[arg(long)]
-        app: bool,
-    },
-    /// List MCP servers linked to the current app
-    Linked {
-        /// Print the API response as JSON
-        #[arg(long)]
-        json: bool,
-    },
-    /// Give the current app access to one of your MCP servers
-    Link {
-        /// Integration ID or unique name
-        integration: String,
-    },
-    /// Remove the current app's access to an MCP server
-    Unlink {
-        /// Integration ID or unique name
-        integration: String,
-    },
 }
 
 /// Source-reference operations that never create or publish an app.
@@ -608,3 +325,10 @@ pub(crate) enum ReferenceCommands {
         stdin: bool,
     },
 }
+
+mod ai;
+pub(crate) use ai::*;
+mod data;
+pub(crate) use data::*;
+mod mcp;
+pub(crate) use mcp::*;

@@ -1,0 +1,19 @@
+{
+  "type": "object",
+  "required": ["source"],
+  "additionalProperties": false,
+  "properties": {
+    "source": {"type": "string", "minLength": 1},
+    "title": {"type": "string", "minLength": 1, "maxLength": 80},
+    "description": {"type": "string", "maxLength": 1024},
+    "input_schema": {"type": "object"},
+    "access": {"enum": ["any", "member", "admin", "owner", "none"]},
+    "roles": {"type": "array", "items": {"enum": ["reader", "writer", "editor", "admin"]}},
+    "notify": {"type": "boolean"},
+    "elevated": {"type": "boolean"},
+    "quota_scope": {"enum": ["user", "app"]},
+    "cost": {"type": "integer", "minimum": 1, "maximum": 100},
+    "timeout_ms": {"type": "integer", "minimum": 1, "maximum": 30000},
+    "fuel": {"type": "integer", "minimum": 1, "maximum": 2000000000}
+  }
+}

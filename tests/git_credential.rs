@@ -1,8 +1,10 @@
 //! Git credential helper origin checks, run through the built binary.
 
-use std::io::Write;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::{
+    io::Write,
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+};
 
 const API: &str = "https://api.example.test";
 const APP_PATH: &str = "git/apps/11111111-1111-4111-8111-111111111111";

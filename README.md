@@ -2,6 +2,9 @@
 
 Rust command-line client for building and publishing Maypop apps with Git.
 
+> This repository is a source-available copy for installing and reading. It
+> does not accept pull requests or issues; see [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## Install
 
 Each `v*` GitHub release contains a prebuilt `maypop` executable and SHA-256
@@ -16,11 +19,18 @@ Download the archive for your platform from the
 verify the adjacent `.sha256` file, extract it, and place `maypop` (or
 `maypop.exe`) somewhere on `PATH`.
 
-To install directly from the source repository instead:
+For a local build from the monorepo root:
 
 ```sh
-cargo install --locked --git https://github.com/basilica-digital/maypop-cli
+cd backend
+cargo build --locked -p maypop-cli --target-dir ../cli/target
+../cli/target/debug/maypop --version
 ```
+
+The CLI shares `backend/Cargo.lock` and the backend Cargo workspace. The
+backend executable is `maypop-backend`, so workspace builds keep it separate
+from the CLI's `maypop` executable. Workspace tests and Clippy
+include the CLI. Format with `sh fmt.sh` from the CLI directory.
 
 Confirm the installed version:
 
@@ -333,19 +343,10 @@ builds. Maintainers can compile them explicitly with:
 cargo install --locked --path . --features admin
 ```
 
-## Release
+## Version and changelog
 
-The package version in `Cargo.toml` is authoritative. To release `0.5.1`:
-
-1. Set `version = "0.5.1"` in `Cargo.toml`.
-2. Run `cargo check` to update the package entry in `Cargo.lock`.
-3. Move the relevant entries in `CHANGELOG.md` under a dated `0.5.1` heading.
-4. Commit those files with `chore: release v0.5.1`.
-5. Create an annotated `v0.5.1` tag and push both `main` and the tag.
-
-The tag is the release trigger. GitHub Actions rejects it unless it exactly
-matches the package version, runs the tests, builds every release archive and
-checksum, and creates the GitHub Release with generated notes.
+Versions follow SemVer. Each `v*` tag builds the release archives
+(`.github/workflows/release.yml`).
 
 ## License
 
@@ -356,3 +357,35 @@ Licensed under the [Apache License 2.0](LICENSE).
 Run `maypop reference import <app-id>` from the app you are building, or add `--path <app-directory>`. The command prints the imported source directory under `.maypop/local/references/`. It reads the app's live release, requires access and source-sharing permission, and leaves your app identity and Git remote intact. It imports files without running the source or installing its dependencies. Copy only the code and assets you need into your app; the reference directory is ignored by Git and excluded from publishing.
 
 Studio supplies an authorized source snapshot to the same importer with `--stdin`; the sandbox does not receive a credential that reaches the source app.
+
+## Server functions
+
+Declare up to 16 functions in `maypop.toml`. Names use 1–64 ASCII letters,
+digits, underscores or hyphens. Source and schema paths start at the repository root.
+
+```toml
+[functions.score]
+source = "functions/score.ts"
+access = "member"
+elevated = false
+input_schema = { type = "object", required = ["points"] }
+```
+
+Install `esbuild` for TypeScript or JavaScript. For local WebAssembly components
+install Node and `@bytecodealliance/jco-transpile`. The CLI looks for packages
+under `MAYPOP_FUNCTIONS_TOOLCHAIN_DIR` or in the project, and can use esbuild on PATH.
+
+Run `maypop dev` to build functions and start the project's dev script.
+After edits, run `maypop functions build` to refresh the sandbox, then
+`maypop functions invoke score --local --port 5173 --input '{"points":3}'`.
+Omit `--local` and `--port` to invoke the live function. Access defaults to
+`none`. Functions enforce the caller's KV policy by default (`elevated = false`);
+set `elevated = true` to bypass the KV policy (deploying, staging, or publishing
+an elevated function requires app admin access).
+
+`maypop publish` stages the declared set and activates it with the app version.
+Omit the functions section to keep live functions or use an empty `[functions]`
+to clear them. `maypop functions deploy` replaces the live set immediately.
+Use `maypop functions list` and `maypop functions status <execution-id>` to
+inspect calls. Editors and admins can read `maypop functions logs [name|execution-id]`
+and `maypop functions stats [--function name] [--user uuid] [--days n]`.

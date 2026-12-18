@@ -1,15 +1,18 @@
 //! Import released app source as disposable, isolated reference material.
 
-use std::collections::{BTreeMap, HashSet};
-use std::io::Read;
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::{
+    collections::{BTreeMap, HashSet},
+    io::Read,
+    path::{Path, PathBuf},
+    process::Command,
+};
 
-use crate::credentials::TokenOverride;
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
+
+use crate::credentials::TokenOverride;
 
 const MAX_BYTES: usize = 20 * 1024 * 1024;
 const MAX_JSON_BYTES: u64 = (MAX_BYTES * 2) as u64;
@@ -295,7 +298,7 @@ fn import_snapshot(repository: &Path, app_id: Uuid, snapshot: Snapshot) -> Resul
             }))?,
         )?;
         // Each import has its own tree so queued prompts retain the release they attached.
-        // TODO: Reuse verified immutable snapshots to bound repeated-reference disk usage.
+        // Repeated imports retain independent snapshots and consume additional disk.
         let destination = directory.join(format!("{}-{}", snapshot.revision, Uuid::new_v4()));
         std::fs::rename(&temporary, &destination)?;
         Ok(destination.strip_prefix(repository)?.to_path_buf())

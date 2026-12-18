@@ -1,14 +1,17 @@
 //! Authenticated media generation commands.
 
-use crate::credentials::TokenOverride;
-use crate::http as http_request;
-use crate::user_commands::{client, required_token, successful_json};
-use anyhow::{bail, Context, Result};
-use base64::{engine::general_purpose::STANDARD, Engine};
+use std::{fs, path::Path};
+
+use anyhow::{Context, Result, bail};
+use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::Deserialize;
-use serde_json::{json, Map, Value};
-use std::fs;
-use std::path::Path;
+use serde_json::{Map, Value, json};
+
+use crate::{
+    credentials::TokenOverride,
+    http as http_request,
+    user_commands::{client, required_token, successful_json},
+};
 
 #[derive(Deserialize)]
 struct ImageResponse {
@@ -30,12 +33,38 @@ struct VideoResponse {
     video: String,
 }
 
+/// The Maypop account a generation is made as and billed to.
+#[derive(Clone, Copy)]
+pub(crate) struct Account<'a> {
+    pub(crate) api_url: &'a str,
+    pub(crate) profile: Option<&'a str>,
+    pub(crate) token: Option<TokenOverride<'a>>,
+}
+
+impl Account<'_> {
+    fn client(self) -> Result<reqwest::Client> {
+        let token = required_token(self.api_url, self.profile, self.token)?;
+        client(Some(&token))
+    }
+
+    fn url(self, path: &str) -> String {
+        format!("{}{path}", trim_url(self.api_url))
+    }
+}
+
+/// What a video generation asks for besides its prompt.
+pub(crate) struct VideoOptions<'a> {
+    pub(crate) model: &'a str,
+    pub(crate) duration: u32,
+    pub(crate) resolution: &'a str,
+    pub(crate) ratio: &'a str,
+    pub(crate) generate_audio: bool,
+    pub(crate) seed: Option<i32>,
+}
+
 /// Generate one image and write its decoded PNG bytes to disk.
-#[allow(clippy::too_many_arguments)]
 pub(crate) async fn generate_image(
-    api_url: &str,
-    profile: Option<&str>,
-    explicit_token: Option<TokenOverride<'_>>,
+    account: Account<'_>,
     prompt: &str,
     output: &Path,
     tier: &str,
@@ -44,9 +73,9 @@ pub(crate) async fn generate_image(
 ) -> Result<()> {
     validate_prompt(prompt)?;
     prepare_output(output, &["png"], force)?;
-    let http = account_client(api_url, profile, explicit_token)?;
+    let http = account.client()?;
     let response = http_request::json(
-        http.post(format!("{}/ai/images/generations", trim_url(api_url))),
+        http.post(account.url("/ai/images/generations")),
         &json!({
             "prompt": prompt.trim(),
             "tier": tier,
@@ -70,11 +99,8 @@ pub(crate) async fn generate_image(
 }
 
 /// Generate audio and write its decoded MP3 or WAV bytes to disk.
-#[allow(clippy::too_many_arguments)]
 pub(crate) async fn generate_audio(
-    api_url: &str,
-    profile: Option<&str>,
-    explicit_token: Option<TokenOverride<'_>>,
+    account: Account<'_>,
     prompt: &str,
     output: &Path,
     requested_format: Option<&str>,
@@ -90,9 +116,9 @@ pub(crate) async fn generate_audio(
         bail!("audio format `{format}` does not match the .{extension} output path");
     }
     prepare_output(output, &["mp3", "wav"], force)?;
-    let http = account_client(api_url, profile, explicit_token)?;
+    let http = account.client()?;
     let response = http_request::json(
-        http.post(format!("{}/ai/audio/generations", trim_url(api_url))),
+        http.post(account.url("/ai/audio/generations")),
         &json!({
             "prompt": prompt.trim(),
             "audio_config": { "format": format },
@@ -106,27 +132,27 @@ pub(crate) async fn generate_audio(
 }
 
 /// Generate a video and write its decoded MP4 bytes to disk.
-#[allow(clippy::too_many_arguments)]
 pub(crate) async fn generate_video(
-    api_url: &str,
-    profile: Option<&str>,
-    explicit_token: Option<TokenOverride<'_>>,
+    account: Account<'_>,
     prompt: &str,
     output: &Path,
-    model: &str,
-    duration: u32,
-    resolution: &str,
-    ratio: &str,
-    generate_audio: bool,
-    seed: Option<i32>,
+    options: VideoOptions<'_>,
     force: bool,
 ) -> Result<()> {
+    let VideoOptions {
+        model,
+        duration,
+        resolution,
+        ratio,
+        generate_audio,
+        seed,
+    } = options;
     validate_prompt(prompt)?;
     if model == "fast" && duration > 15 {
         bail!("fast video generation supports at most 15 seconds; use `--model quality`");
     }
     prepare_output(output, &["mp4"], force)?;
-    let http = account_client(api_url, profile, explicit_token)?;
+    let http = account.client()?;
     let mut payload = Map::from_iter([
         ("prompt".into(), Value::String(prompt.trim().into())),
         ("model".into(), Value::String(model.into())),
@@ -139,7 +165,7 @@ pub(crate) async fn generate_video(
         payload.insert("seed".into(), Value::from(seed));
     }
     let response = http_request::json(
-        http.post(format!("{}/ai/videos/generations", trim_url(api_url))),
+        http.post(account.url("/ai/videos/generations")),
         &Value::Object(payload),
     )?
     .send()
@@ -147,15 +173,6 @@ pub(crate) async fn generate_video(
     .context("could not generate the video")?;
     let generated = successful_json::<VideoResponse>(response).await?;
     write_base64(output, &generated.video, "video")
-}
-
-fn account_client(
-    api_url: &str,
-    profile: Option<&str>,
-    explicit_token: Option<TokenOverride<'_>>,
-) -> Result<reqwest::Client> {
-    let token = required_token(api_url, profile, explicit_token)?;
-    client(Some(&token))
 }
 
 fn validate_prompt(prompt: &str) -> Result<()> {
@@ -227,10 +244,12 @@ mod tests {
         fs::create_dir_all(&directory).unwrap();
         fs::write(&existing, b"old").unwrap();
 
-        assert!(prepare_output(&existing, &["png"], false)
-            .unwrap_err()
-            .to_string()
-            .contains("--force"));
+        assert!(
+            prepare_output(&existing, &["png"], false)
+                .unwrap_err()
+                .to_string()
+                .contains("--force")
+        );
         assert!(prepare_output(&existing, &["png"], true).is_ok());
         assert!(prepare_output(&directory.join("image.jpg"), &["png"], false).is_err());
 

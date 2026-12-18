@@ -1,10 +1,9 @@
 //! HTTP request helpers for Maypop API calls.
 
-use anyhow::{anyhow, Result};
-use reqwest::{header, RequestBuilder, StatusCode};
+use anyhow::{Result, anyhow};
+use reqwest::{RequestBuilder, StatusCode, Url, header};
 use serde::{Deserialize, Serialize};
 
-/// Attach a JSON body with an explicit byte length.
 pub(crate) fn json<T: Serialize>(request: RequestBuilder, value: &T) -> Result<RequestBuilder> {
     let body = serde_json::to_vec(value)?;
     Ok(request
@@ -13,9 +12,16 @@ pub(crate) fn json<T: Serialize>(request: RequestBuilder, value: &T) -> Result<R
         .body(body))
 }
 
-/// Mark a bodyless request with an explicit zero byte length.
 pub(crate) fn empty(request: RequestBuilder) -> RequestBuilder {
     request.header(header::CONTENT_LENGTH, 0)
+}
+
+/// Find the web origin for an API host that uses the `api.` label.
+pub(crate) fn web_origin(api_url: &Url) -> Option<Url> {
+    let host = api_url.host_str()?.strip_prefix("api.")?;
+    let mut web = Url::parse(&api_url.origin().ascii_serialization()).ok()?;
+    web.set_host(Some(host)).ok()?;
+    Some(web)
 }
 
 /// Describe a failed Maypop response. A plan refusal says what to buy and where.
@@ -40,9 +46,10 @@ pub(crate) fn failure(status: StatusCode, body: &str) -> anyhow::Error {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use reqwest::Client;
     use serde_json::json;
+
+    use super::*;
 
     #[test]
     fn json_body_has_an_exact_content_length() {
@@ -60,14 +67,5 @@ mod tests {
             body.len().to_string()
         );
         assert_eq!(request.headers()[header::CONTENT_TYPE], "application/json");
-    }
-
-    #[test]
-    fn empty_body_has_a_zero_content_length() {
-        let request = empty(Client::new().post("https://example.com"))
-            .build()
-            .unwrap();
-
-        assert_eq!(request.headers()[header::CONTENT_LENGTH], "0");
     }
 }

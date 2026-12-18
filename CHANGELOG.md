@@ -5,7 +5,29 @@ All notable changes to the Maypop CLI are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project uses [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## 0.8.0 - 2026-12-17
+
+### Added
+
+- Declare supported languages and language neutrality in `maypop.toml` and send them with `maypop app apply`.
+- Declare a template app with `remix_only = true` under `[app]` in `maypop.toml`; `maypop app apply` sends it and refuses it alongside `allow_remixing = false`.
+
+### Changed
+
+- In admin builds, `maypop explore` lists public apps newest first and uses semantic search for text queries.
+
+### Fixed
+
+- Harden Git commands during `maypop publish` so repository-local hooks, monitors, submodules, and credential helpers cannot run unexpectedly.
+- `maypop publish` leaves an app's existing content rating unchanged when `maypop.toml` does not declare `content_rating`.
+
+## 0.7.3 - 2026-12-04
+
+### Fixed
+
+- `maypop info` and `maypop app apply` print `(untitled)` for an app without a name instead of a blank name.
+
+## 0.7.2 - 2026-11-26
 
 ### Fixed
 

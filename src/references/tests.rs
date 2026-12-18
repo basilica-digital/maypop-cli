@@ -148,17 +148,17 @@ fn legacy_import_reads_editable_embedded_source_and_rejects_unsafe_paths() {
 fn importing_binary_source_keeps_each_snapshot_separate_and_git_ignored() {
     let root = std::env::temp_dir().join(format!("maypop-reference-{}", Uuid::new_v4()));
     std::fs::create_dir(&root).unwrap();
+    git(&root, &["init", "-b", "main"]);
     let id = Uuid::new_v4();
     let first = import_snapshot(&root, id, snapshot(id, &[("image.png", &[0, 255])])).unwrap();
     let second = import_snapshot(&root, id, snapshot(id, &[("src.ts", b"changed")])).unwrap();
     assert_ne!(first, second);
     assert_eq!(
-        std::fs::read(root.join(first).join("image.png")).unwrap(),
+        std::fs::read(root.join(&first).join("image.png")).unwrap(),
         [0, 255]
     );
-    assert!(std::fs::read_to_string(root.join(".maypop/.gitignore"))
-        .unwrap()
-        .contains("/local/"));
+    git(&root, &["check-ignore", first.to_str().unwrap()]);
+    git(&root, &["check-ignore", second.to_str().unwrap()]);
     assert!(import_snapshot(&root, Uuid::new_v4(), snapshot(id, &[("x", b"x")])).is_err());
     std::fs::remove_dir_all(root).unwrap();
 }

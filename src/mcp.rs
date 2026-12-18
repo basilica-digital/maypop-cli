@@ -1,12 +1,16 @@
 //! Authenticated MCP connection and app-link management.
 
-use crate::credentials::TokenOverride;
-use crate::http as http_request;
-use crate::user_commands::{app_connection, client, required_token, successful_json};
-use anyhow::{bail, Context, Result};
-use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
 use std::collections::BTreeMap;
+
+use anyhow::{Context, Result, bail};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::{
+    credentials::TokenOverride,
+    http as http_request,
+    user_commands::{app_connection, client, required_token, successful_json},
+};
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -63,7 +67,6 @@ impl IntegrationIdentity for AppIntegration {
     }
 }
 
-/// List the MCP servers in the authenticated user's integration vault.
 pub(crate) async fn list(
     api_url: &str,
     profile: Option<&str>,
@@ -102,7 +105,7 @@ pub(crate) async fn connect(
     Ok(())
 }
 
-/// Disconnect a personal MCP server and remove its app links.
+/// The backend also removes the server's links to every app.
 pub(crate) async fn disconnect(
     api_url: &str,
     profile: Option<&str>,
@@ -125,7 +128,6 @@ pub(crate) async fn disconnect(
     Ok(())
 }
 
-/// Print the live tool documentation exposed by a personal MCP connection.
 pub(crate) async fn tools(
     api_url: &str,
     profile: Option<&str>,
@@ -147,7 +149,6 @@ pub(crate) async fn tools(
     print_tools(successful_json(response).await?, json_output)
 }
 
-/// Invoke a tool through a personal MCP connection.
 pub(crate) async fn call(
     api_url: &str,
     profile: Option<&str>,
@@ -173,7 +174,6 @@ pub(crate) async fn call(
     print_call_result(result)
 }
 
-/// List MCP servers linked to the app in the current repository.
 pub(crate) async fn linked(
     profile: Option<&str>,
     explicit_token: Option<TokenOverride<'_>>,
@@ -185,7 +185,6 @@ pub(crate) async fn linked(
     print_linked(&integrations, json_output)
 }
 
-/// Print tool documentation through the integration linked to the current app.
 pub(crate) async fn app_tools(
     profile: Option<&str>,
     explicit_token: Option<TokenOverride<'_>>,
@@ -208,7 +207,6 @@ pub(crate) async fn app_tools(
     print_tools(successful_json(response).await?, json_output)
 }
 
-/// Invoke a tool through the integration linked to the current app.
 pub(crate) async fn app_call(
     profile: Option<&str>,
     explicit_token: Option<TokenOverride<'_>>,
@@ -235,7 +233,6 @@ pub(crate) async fn app_call(
     print_call_result(result)
 }
 
-/// Link one of the authenticated user's MCP servers to the current app.
 pub(crate) async fn link(
     profile: Option<&str>,
     explicit_token: Option<TokenOverride<'_>>,
@@ -487,79 +484,4 @@ fn trim_url(url: &str) -> &str {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn integration(id: &str, name: &str) -> AppIntegration {
-        AppIntegration {
-            id: id.into(),
-            app_id: "app".into(),
-            name: name.into(),
-            auth_kind: "headers".into(),
-            needs_reauth: false,
-            toolkit_slug: None,
-            logo_url: None,
-            account: None,
-            linked_by: "user".into(),
-        }
-    }
-
-    #[test]
-    fn integration_selectors_prefer_ids_and_accept_unique_names() {
-        let items = [
-            integration("alpha", "Search"),
-            integration("search", "Other"),
-        ];
-
-        assert_eq!(select(&items, "search").unwrap().name, "Other");
-        assert_eq!(select(&items, "SEARCH").unwrap().id, "alpha");
-    }
-
-    #[test]
-    fn duplicate_names_require_an_id() {
-        let items = [integration("one", "Search"), integration("two", "search")];
-
-        assert!(select(&items, "SEARCH")
-            .unwrap_err()
-            .to_string()
-            .contains("use its ID"));
-    }
-
-    #[test]
-    fn header_bindings_require_two_names() {
-        assert_eq!(
-            parse_header_binding(" Authorization = MCP_TOKEN ").unwrap(),
-            ("Authorization", "MCP_TOKEN")
-        );
-        assert!(parse_header_binding("Authorization").is_err());
-        assert!(parse_header_binding("=MCP_TOKEN").is_err());
-    }
-
-    #[test]
-    fn tool_arguments_must_be_a_json_object() {
-        assert_eq!(
-            parse_arguments(r#"{"query":"maypop"}"#).unwrap()["query"],
-            "maypop"
-        );
-        assert!(parse_arguments("[]")
-            .unwrap_err()
-            .to_string()
-            .contains("object"));
-        assert!(parse_arguments("not-json")
-            .unwrap_err()
-            .to_string()
-            .contains("invalid JSON"));
-    }
-
-    #[test]
-    fn tool_level_errors_make_the_cli_command_fail() {
-        assert!(ensure_call_succeeded(&json!({
-            "isError": true,
-            "content": [{ "type": "text", "text": "upstream failure" }]
-        }))
-        .unwrap_err()
-        .to_string()
-        .contains("returned an error"));
-        assert!(ensure_call_succeeded(&json!({ "content": [] })).is_ok());
-    }
-}
+mod tests;

@@ -1,6 +1,6 @@
 [package]
 name = "maypop-cli"
-version = "0.7.1"
+version = "0.8.0"
 edition = "2021"
 description = "Build and publish Maypop apps from the command line."
 readme = "README.md"
@@ -16,16 +16,40 @@ admin = []
 name = "maypop"
 path = "src/main.rs"
 
+[lints.clippy]
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(tokio_unstable)'] }
+
 [dependencies]
+jsonschema = { version = "0.33", default-features = false }
+wasmparser = "0.258.3"
+toml = "1"
+tempfile = "3"
 anyhow = "1"
 base64 = "0.22"
+maypop-product-manifest = { path = "product-manifest" }
 clap = { version = "4.4", features = ["derive", "env"] }
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "multipart"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "multipart", "query"] }
 tokio = { version = "1.32", features = ["macros", "rt-multi-thread"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 toml_edit = { version = "0.25", default-features = false, features = ["display", "parse"] }
 url = "2"
 uuid = { version = "1", features = ["v4", "serde"] }
-walkdir = "2.4"
 mime_guess = "2.0"
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["fs"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Wdk_Foundation",
+    "Wdk_Storage_FileSystem",
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+] }

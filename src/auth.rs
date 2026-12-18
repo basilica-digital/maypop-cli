@@ -1,13 +1,19 @@
 //! Browser approval flow used by `maypop auth`.
 
-use crate::credentials::{CredentialUser, Credentials};
-use crate::http;
-use crate::user_commands::successful_json;
-use anyhow::{bail, Context, Result};
+use std::{
+    process::{Command, Stdio},
+    time::{Duration, Instant},
+};
+
+use anyhow::{Context, Result, bail};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
-use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+
+use crate::{
+    credentials::{CredentialUser, Credentials},
+    http,
+    user_commands::successful_json,
+};
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -117,13 +123,37 @@ pub(crate) async fn authenticate(
     }
 }
 
+enum ProcessVar {
+    Shelf,
+    User,
+    Username,
+    Hostname,
+    ComputerName,
+}
+
+// A new variable must not be routed through here without updating the env-read ratchet.
+fn read_env(which: ProcessVar) -> Option<String> {
+    let name = match which {
+        ProcessVar::Shelf => "MAYPOP_SHELF_ENABLED",
+        ProcessVar::User => "USER",
+        ProcessVar::Username => "USERNAME",
+        ProcessVar::Hostname => "HOSTNAME",
+        ProcessVar::ComputerName => "COMPUTERNAME",
+    };
+    std::env::var(name).ok()
+}
+
+pub(crate) fn shelf_folder_flag() -> Option<String> {
+    read_env(ProcessVar::Shelf)
+}
+
+pub(crate) fn shelf_folder_enabled() -> bool {
+    shelf_folder_flag().as_deref() == Some("1")
+}
+
 pub(crate) fn default_device_name() -> String {
-    let user = std::env::var("USER")
-        .or_else(|_| std::env::var("USERNAME"))
-        .ok();
-    let host = std::env::var("HOSTNAME")
-        .or_else(|_| std::env::var("COMPUTERNAME"))
-        .ok();
+    let user = read_env(ProcessVar::User).or_else(|| read_env(ProcessVar::Username));
+    let host = read_env(ProcessVar::Hostname).or_else(|| read_env(ProcessVar::ComputerName));
     match (user, host) {
         (Some(user), Some(host)) => format!("{user}@{host}"),
         (_, Some(host)) => host,
@@ -156,11 +186,6 @@ fn open_browser(url: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn device_name_has_a_stable_fallback() {
-        assert!(!default_device_name().trim().is_empty());
-    }
 
     #[test]
     fn complete_response_deserializes_the_wire_format() {

@@ -1,12 +1,27 @@
 //! Direct upload of a built web application to Maypop's immutable bundle store.
 
-use crate::http;
-use crate::user_commands::successful_json;
-use anyhow::{bail, Context, Result};
+use std::{collections::HashMap, ffi::OsStr, fs::File, io::Read, path::Path};
+
+use anyhow::{Context, Result, bail};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
-use std::path::{Component, Path, PathBuf};
+
+use crate::{http, user_commands::successful_json};
+
+#[cfg(unix)]
+mod unix;
+#[cfg(unix)]
+use unix::{BundleRoot, FileIdentity};
+
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+use windows::{BundleRoot, FileIdentity};
+
+const MAX_BUNDLE_FILES: usize = 2000;
+const MAX_FILE_BYTES: u64 = 50 * 1024 * 1024;
+const MAX_BUNDLE_TOTAL_BYTES: u64 = 100 * 1024 * 1024;
+const MAX_WALK_DEPTH: usize = 64;
 
 /// Document-routing behavior attached to an uploaded bundle.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -16,7 +31,7 @@ pub(crate) enum Routing {
     StaticPages,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ManifestEntry {
     path: String,
@@ -24,9 +39,11 @@ struct ManifestEntry {
     content_type: String,
 }
 
+#[derive(Debug)]
 struct LocalFile {
     manifest: ManifestEntry,
-    local_path: PathBuf,
+    segments: Vec<String>,
+    identity: FileIdentity,
 }
 
 #[derive(Serialize)]
@@ -66,7 +83,8 @@ pub(crate) async fn upload_directory(
     entry: &str,
     routing: Routing,
 ) -> Result<String> {
-    let files = collect_files(directory)?;
+    let root = BundleRoot::open(directory)?;
+    let files = root.collect_files()?;
     if !files.iter().any(|file| file.manifest.path == entry) {
         bail!(
             "build output {} does not contain its entry point {entry}",
@@ -86,16 +104,22 @@ pub(crate) async fn upload_directory(
     .await
     .context("could not prepare the Maypop bundle upload")?;
     let presigned: PresignResponse = successful_json(response).await?;
-    let local_paths = files
+    if presigned.files.len() > MAX_BUNDLE_FILES {
+        bail!(
+            "Maypop requested {} build files, exceeding maximum of {MAX_BUNDLE_FILES}",
+            presigned.files.len()
+        );
+    }
+    let local_files = files
         .into_iter()
-        .map(|file| (file.manifest.path, file.local_path))
+        .map(|file| (file.manifest.path.clone(), file))
         .collect::<HashMap<_, _>>();
 
     for file in presigned.files {
-        let local_path = local_paths
+        let local_file = local_files
             .get(&file.path)
             .with_context(|| format!("Maypop requested an unknown build file {}", file.path))?;
-        upload_file(&file, local_path).await?;
+        upload_bundle_file(&root, &file, local_file).await?;
     }
 
     let response = http::empty(client.post(format!(
@@ -110,7 +134,6 @@ pub(crate) async fn upload_directory(
     Ok(presigned.bundle_id)
 }
 
-/// Upload and confirm one image for use as app metadata.
 pub(crate) async fn upload_image(client: &Client, api_url: &str, path: &Path) -> Result<String> {
     if !path.is_file() {
         bail!("thumbnail {} is not a file", path.display());
@@ -150,55 +173,7 @@ pub(crate) async fn upload_confirmed_file(
     Ok(presigned.cid)
 }
 
-fn collect_files(directory: &Path) -> Result<Vec<LocalFile>> {
-    if !directory.is_dir() {
-        bail!("build output {} is not a directory", directory.display());
-    }
-    let mut files = Vec::new();
-    let walker = walkdir::WalkDir::new(directory)
-        .into_iter()
-        .filter_entry(|entry| {
-            entry.path() == directory || !is_local_only_path(directory, entry.path())
-        });
-    for entry in walker {
-        let entry = entry.with_context(|| format!("could not scan {}", directory.display()))?;
-        if !entry.file_type().is_file() {
-            continue;
-        }
-        let relative = entry
-            .path()
-            .strip_prefix(directory)
-            .context("build output path escaped its directory")?;
-        let path = relative_path(relative)?;
-        let size = entry
-            .metadata()
-            .with_context(|| format!("could not inspect {}", entry.path().display()))?
-            .len();
-        files.push(LocalFile {
-            manifest: ManifestEntry {
-                path,
-                size,
-                content_type: mime_guess::from_path(entry.path())
-                    .first_or_octet_stream()
-                    .to_string(),
-            },
-            local_path: entry.path().to_path_buf(),
-        });
-    }
-    files.sort_by(|left, right| left.manifest.path.cmp(&right.manifest.path));
-    if files.is_empty() {
-        bail!("build output {} has no files", directory.display());
-    }
-    Ok(files)
-}
-
-fn is_local_only_path(root: &Path, path: &Path) -> bool {
-    let Ok(relative) = path.strip_prefix(root) else {
-        return true;
-    };
-    let Some(Component::Normal(name)) = relative.components().next() else {
-        return false;
-    };
+fn is_local_only_name(name: &OsStr) -> bool {
     name == ".git"
         || name == ".maypop"
         || name == "node_modules"
@@ -207,22 +182,107 @@ fn is_local_only_path(root: &Path, path: &Path) -> bool {
         || name.to_string_lossy().starts_with(".env.")
 }
 
-fn relative_path(path: &Path) -> Result<String> {
-    let mut parts = Vec::new();
-    for component in path.components() {
-        let Component::Normal(part) = component else {
-            bail!("build output contains an unsafe path: {}", path.display());
-        };
-        let part = part
-            .to_str()
-            .with_context(|| format!("build output path is not UTF-8: {}", path.display()))?;
-        parts.push(part);
+fn validate_segment(name: &OsStr, root: &Path) -> Result<String> {
+    let segment = name
+        .to_str()
+        .with_context(|| format!("build output path is not UTF-8: {}", root.display()))?;
+    if segment.is_empty()
+        || segment == "."
+        || segment == ".."
+        || segment.contains('/')
+        || segment.contains('\\')
+    {
+        bail!("build output contains an unsafe path segment: {segment}");
     }
-    Ok(parts.join("/"))
+    Ok(segment.to_string())
 }
 
-async fn upload_file(file: &PresignedFile, local_path: &Path) -> Result<()> {
-    upload_to_policy(&file.url, &file.fields, local_path, &file.path).await
+struct BundleCollector {
+    files: Vec<LocalFile>,
+    total_bytes: u64,
+}
+
+impl BundleCollector {
+    fn new() -> Self {
+        Self {
+            files: Vec::new(),
+            total_bytes: 0,
+        }
+    }
+
+    fn push(&mut self, segments: Vec<String>, size: u64, identity: FileIdentity) -> Result<()> {
+        if self.files.len() >= MAX_BUNDLE_FILES {
+            bail!("build output exceeds maximum of {MAX_BUNDLE_FILES} files");
+        }
+        let path = segments.join("/");
+        if size > MAX_FILE_BYTES {
+            bail!("build file {path} exceeds maximum size of {MAX_FILE_BYTES} bytes");
+        }
+        let next_total = self
+            .total_bytes
+            .checked_add(size)
+            .filter(|&total| total <= MAX_BUNDLE_TOTAL_BYTES)
+            .with_context(|| {
+                format!("build output exceeds maximum total size of {MAX_BUNDLE_TOTAL_BYTES} bytes")
+            })?;
+        self.total_bytes = next_total;
+        self.files.push(LocalFile {
+            manifest: ManifestEntry {
+                content_type: mime_guess::from_path(&path)
+                    .first_or_octet_stream()
+                    .to_string(),
+                path,
+                size,
+            },
+            segments,
+            identity,
+        });
+        Ok(())
+    }
+
+    fn finish(mut self, root_display: &Path) -> Result<Vec<LocalFile>> {
+        self.files
+            .sort_by(|left, right| left.manifest.path.cmp(&right.manifest.path));
+        if self.files.is_empty() {
+            bail!("build output {} has no files", root_display.display());
+        }
+        Ok(self.files)
+    }
+}
+
+fn read_exact_size(file: File, expected_size: u64, label: &str) -> Result<Vec<u8>> {
+    if expected_size > MAX_FILE_BYTES {
+        bail!("build file {label} exceeds maximum size of {MAX_FILE_BYTES} bytes");
+    }
+    let mut bytes = Vec::with_capacity(usize::try_from(expected_size).unwrap_or(0));
+    file.take(expected_size.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .with_context(|| format!("could not read build file {label}"))?;
+    if bytes.len() as u64 != expected_size {
+        bail!("build file {label} changed while reading for upload");
+    }
+    Ok(bytes)
+}
+
+async fn upload_bundle_file(
+    root: &BundleRoot,
+    file: &PresignedFile,
+    local_file: &LocalFile,
+) -> Result<()> {
+    let bytes = root.read_verified(local_file)?;
+    let name = local_file
+        .segments
+        .last()
+        .with_context(|| format!("build output path {} is empty", local_file.manifest.path))?;
+    upload_bytes_to_policy(
+        &file.url,
+        &file.fields,
+        &local_file.manifest.content_type,
+        name,
+        bytes,
+        &file.path,
+    )
+    .await
 }
 
 async fn upload_to_policy(
@@ -234,20 +294,31 @@ async fn upload_to_policy(
     let mime = mime_guess::from_path(local_path)
         .first_or_octet_stream()
         .to_string();
-    let mut form = reqwest::multipart::Form::new();
-    for (key, value) in fields {
-        form = form.text(key.clone(), value.clone());
-    }
-    form = form.text("Content-Type", mime.clone());
     let bytes = std::fs::read(local_path)
         .with_context(|| format!("could not read {}", local_path.display()))?;
     let name = local_path
         .file_name()
         .and_then(|value| value.to_str())
         .context("build output filename is not UTF-8")?;
+    upload_bytes_to_policy(url, fields, &mime, name, bytes, label).await
+}
+
+async fn upload_bytes_to_policy(
+    url: &str,
+    fields: &HashMap<String, String>,
+    mime: &str,
+    name: &str,
+    bytes: Vec<u8>,
+    label: &str,
+) -> Result<()> {
+    let mut form = reqwest::multipart::Form::new();
+    for (key, value) in fields {
+        form = form.text(key.clone(), value.clone());
+    }
+    form = form.text("Content-Type", mime.to_string());
     let part = reqwest::multipart::Part::bytes(bytes)
         .file_name(name.to_string())
-        .mime_str(&mime)?;
+        .mime_str(mime)?;
     // GCS rejects chunked POST policy uploads with 411. HTTP/1.1 preserves
     // reqwest's computed Content-Length for this fully buffered form.
     let response = Client::builder()
@@ -281,24 +352,372 @@ fn trim_url(url: &str) -> &str {
 
 #[cfg(test)]
 mod tests {
+    use std::{
+        fs,
+        io::{Read, Write},
+        net::TcpListener,
+        sync::{Arc, Mutex},
+    };
+
     use super::*;
 
-    #[test]
-    fn local_control_directories_are_not_part_of_static_bundles() {
-        let root = Path::new("/tmp/app");
-        assert!(is_local_only_path(root, Path::new("/tmp/app/.git")));
-        assert!(is_local_only_path(root, Path::new("/tmp/app/node_modules")));
-        assert!(is_local_only_path(root, Path::new("/tmp/app/.env.local")));
-        assert!(is_local_only_path(root, Path::new("/tmp/app/maypop.toml")));
-        assert!(!is_local_only_path(root, Path::new("/tmp/app/assets")));
+    fn read_http_request(stream: &mut std::net::TcpStream) -> (String, Vec<u8>) {
+        let mut buf = Vec::new();
+        let mut chunk = [0_u8; 4096];
+        let header_end = loop {
+            let n = stream.read(&mut chunk).unwrap();
+            assert!(n > 0, "unexpected EOF while reading HTTP headers");
+            buf.extend_from_slice(&chunk[..n]);
+            if let Some(pos) = buf.windows(4).position(|window| window == b"\r\n\r\n") {
+                break pos + 4;
+            }
+        };
+        let headers = String::from_utf8_lossy(&buf[..header_end]).into_owned();
+        let content_length = headers
+            .lines()
+            .find_map(|line| {
+                let (name, value) = line.split_once(':')?;
+                name.eq_ignore_ascii_case("content-length")
+                    .then(|| value.trim().parse::<usize>().ok())
+                    .flatten()
+            })
+            .unwrap_or(0);
+        while buf.len() < header_end + content_length {
+            let n = stream.read(&mut chunk).unwrap();
+            assert!(n > 0, "unexpected EOF while reading HTTP body");
+            buf.extend_from_slice(&chunk[..n]);
+        }
+        (
+            headers,
+            buf[header_end..header_end + content_length].to_vec(),
+        )
+    }
+
+    fn write_http_response(stream: &mut std::net::TcpStream, status: &str, body: &str) {
+        write!(
+            stream,
+            "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        )
+        .unwrap();
     }
 
     #[test]
-    fn relative_paths_use_bundle_separators() {
+    fn collect_skips_local_control_paths_and_benign_symlinks_while_keeping_hardlinks() {
+        let root_dir = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        fs::write(outside.path().join("secret.txt"), b"top-secret").unwrap();
+
+        fs::create_dir_all(root_dir.path().join(".git")).unwrap();
+        fs::write(root_dir.path().join(".git/HEAD"), b"ref: main").unwrap();
+        fs::create_dir_all(root_dir.path().join("node_modules/pkg")).unwrap();
+        fs::write(root_dir.path().join("node_modules/pkg/index.js"), b"x").unwrap();
+        fs::write(root_dir.path().join(".env.local"), b"SECRET=1").unwrap();
+        fs::write(root_dir.path().join("maypop.toml"), b"[app]\n").unwrap();
+
+        fs::create_dir_all(root_dir.path().join("assets")).unwrap();
+        fs::write(root_dir.path().join("index.html"), b"<h1>ok</h1>").unwrap();
+        fs::write(root_dir.path().join("AGENTS.md"), b"agents").unwrap();
+        fs::write(root_dir.path().join("assets/app.js"), b"console.log(1)").unwrap();
+        fs::hard_link(
+            root_dir.path().join("assets/app.js"),
+            root_dir.path().join("assets/hardlinked.js"),
+        )
+        .unwrap();
+
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink("AGENTS.md", root_dir.path().join("CLAUDE.md")).unwrap();
+            std::os::unix::fs::symlink(outside.path(), root_dir.path().join("linked_dir")).unwrap();
+        }
+
+        let root = BundleRoot::open(root_dir.path()).unwrap();
+        let files = root.collect_files().unwrap();
+        let paths: Vec<&str> = files.iter().map(|f| f.manifest.path.as_str()).collect();
         assert_eq!(
-            relative_path(Path::new("assets/app.js")).unwrap(),
-            "assets/app.js"
+            paths,
+            vec![
+                "AGENTS.md",
+                "assets/app.js",
+                "assets/hardlinked.js",
+                "index.html",
+            ]
         );
-        assert!(relative_path(Path::new("../secret")).is_err());
+        for file in &files {
+            assert_eq!(
+                root.read_verified(file).unwrap().len() as u64,
+                file.manifest.size
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn upload_directory_uploads_nested_files_and_skips_benign_symlinks() {
+        let root_dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(root_dir.path().join("assets/nested")).unwrap();
+        fs::write(root_dir.path().join("index.html"), b"<html>ok</html>").unwrap();
+        fs::write(
+            root_dir.path().join("assets/nested/app.js"),
+            b"export const ok = true;",
+        )
+        .unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("index.html", root_dir.path().join("CLAUDE.md")).unwrap();
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base_url = format!("http://{}", listener.local_addr().unwrap());
+        let uploaded_bodies: Arc<Mutex<Vec<Vec<u8>>>> = Arc::new(Mutex::new(Vec::new()));
+        let uploaded_clone = Arc::clone(&uploaded_bodies);
+        let server_url = base_url.clone();
+
+        let server = std::thread::spawn(move || {
+            let (mut presign_stream, _) = listener.accept().unwrap();
+            let (headers, body) = read_http_request(&mut presign_stream);
+            assert!(headers.starts_with("POST /bundles/presign "));
+            let presign_req: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            let req_files = presign_req["files"].as_array().unwrap();
+            let mut presigned_files = Vec::new();
+            for item in req_files {
+                let path = item["path"].as_str().unwrap();
+                presigned_files.push(serde_json::json!({
+                    "path": path,
+                    "url": format!("{server_url}/upload/{path}"),
+                    "fields": {"key": path}
+                }));
+            }
+            let presign_resp = serde_json::json!({
+                "bundleId": "bundle-123",
+                "files": presigned_files
+            })
+            .to_string();
+            write_http_response(&mut presign_stream, "200 OK", &presign_resp);
+
+            for _ in 0..req_files.len() {
+                let (mut upload_stream, _) = listener.accept().unwrap();
+                let (upload_headers, upload_body) = read_http_request(&mut upload_stream);
+                assert!(upload_headers.starts_with("POST /upload/"));
+                uploaded_clone.lock().unwrap().push(upload_body);
+                write_http_response(&mut upload_stream, "204 No Content", "");
+            }
+
+            let (mut confirm_stream, _) = listener.accept().unwrap();
+            let (confirm_headers, _) = read_http_request(&mut confirm_stream);
+            assert!(confirm_headers.starts_with("POST /bundles/bundle-123/confirm "));
+            write_http_response(&mut confirm_stream, "200 OK", "{}");
+        });
+
+        let client = Client::new();
+        let bundle_id = upload_directory(
+            &client,
+            &base_url,
+            root_dir.path(),
+            "index.html",
+            Routing::Spa,
+        )
+        .await
+        .unwrap();
+        server.join().unwrap();
+
+        assert_eq!(bundle_id, "bundle-123");
+        let bodies = uploaded_bodies.lock().unwrap();
+        assert_eq!(bodies.len(), 2);
+        let combined = bodies
+            .iter()
+            .map(|b| String::from_utf8_lossy(b).into_owned())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(combined.contains("<html>ok</html>"));
+        assert!(combined.contains("export const ok = true;"));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn upload_directory_fails_closed_when_file_is_swapped_for_symlink_before_upload() {
+        let root_dir = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let secret_path = outside.path().join("secret.txt");
+        fs::write(&secret_path, b"EXFILTRATED").unwrap();
+        fs::create_dir_all(root_dir.path().join("assets")).unwrap();
+        fs::write(root_dir.path().join("index.html"), b"<html>ok</html>").unwrap();
+        let target_file = root_dir.path().join("assets/app.js");
+        fs::write(&target_file, b"original-js").unwrap();
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base_url = format!("http://{}", listener.local_addr().unwrap());
+        let server_url = base_url.clone();
+        let swap_target = target_file.clone();
+        let swap_secret = secret_path.clone();
+
+        let server = std::thread::spawn(move || {
+            let (mut presign_stream, _) = listener.accept().unwrap();
+            let (headers, _) = read_http_request(&mut presign_stream);
+            assert!(headers.starts_with("POST /bundles/presign "));
+
+            fs::remove_file(&swap_target).unwrap();
+            std::os::unix::fs::symlink(&swap_secret, &swap_target).unwrap();
+
+            let presign_resp = serde_json::json!({
+                "bundleId": "bundle-swap",
+                "files": [{
+                    "path": "assets/app.js",
+                    "url": format!("{server_url}/upload/assets/app.js"),
+                    "fields": {"key": "assets/app.js"}
+                }]
+            })
+            .to_string();
+            write_http_response(&mut presign_stream, "200 OK", &presign_resp);
+        });
+
+        let client = Client::new();
+        let err = upload_directory(
+            &client,
+            &base_url,
+            root_dir.path(),
+            "index.html",
+            Routing::Spa,
+        )
+        .await
+        .unwrap_err();
+        server.join().unwrap();
+
+        assert!(
+            err.to_string().contains("assets/app.js"),
+            "unexpected error: {err:#}"
+        );
+    }
+
+    #[test]
+    fn read_verified_fails_closed_on_same_size_regular_file_replacement() {
+        let root_dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(root_dir.path().join("assets")).unwrap();
+        let app_js = root_dir.path().join("assets/app.js");
+        fs::write(&app_js, b"good-bytes!").unwrap();
+
+        let root = BundleRoot::open(root_dir.path()).unwrap();
+        let files = root.collect_files().unwrap();
+        let app_file = &files[0];
+
+        let replacement = root_dir.path().join("assets/app.js.new");
+        fs::write(&replacement, b"evil-bytes!").unwrap();
+        fs::rename(&replacement, &app_js).unwrap();
+
+        let err = root.read_verified(app_file).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("changed between presign and upload"),
+            "unexpected error: {err:#}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn read_verified_fails_closed_on_parent_dir_symlink_swap() {
+        let root_dir = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        fs::write(outside.path().join("app.js"), b"evil-bytes!").unwrap();
+
+        fs::create_dir_all(root_dir.path().join("assets")).unwrap();
+        let app_js = root_dir.path().join("assets/app.js");
+        fs::write(&app_js, b"good-bytes!").unwrap();
+
+        let root = BundleRoot::open(root_dir.path()).unwrap();
+        let files = root.collect_files().unwrap();
+        let app_file = &files[0];
+
+        fs::remove_dir_all(root_dir.path().join("assets")).unwrap();
+        std::os::unix::fs::symlink(outside.path(), root_dir.path().join("assets")).unwrap();
+        let dir_err = root.read_verified(app_file).unwrap_err();
+        assert!(
+            dir_err.to_string().contains("without following symlinks"),
+            "unexpected error: {dir_err:#}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn open_rejects_symlink_output_directory_even_with_trailing_slash_or_dot() {
+        let parent = tempfile::tempdir().unwrap();
+        let real_dir = parent.path().join("real");
+        fs::create_dir_all(&real_dir).unwrap();
+        let link_dir = parent.path().join("link");
+        std::os::unix::fs::symlink(&real_dir, &link_dir).unwrap();
+
+        for suffix in ["", "/", "/.", "/./", "/./."] {
+            let candidate = std::path::PathBuf::from(format!("{}{suffix}", link_dir.display()));
+            assert!(
+                BundleRoot::open(&candidate).is_err(),
+                "expected symlink root {} to be rejected",
+                candidate.display()
+            );
+        }
+    }
+
+    #[test]
+    fn collect_rejects_directory_trees_exceeding_max_walk_depth() {
+        let root_dir = tempfile::tempdir().unwrap();
+        let mut deep = root_dir.path().to_path_buf();
+        for level in 0..=MAX_WALK_DEPTH {
+            deep.push(format!("d{level}"));
+        }
+        fs::create_dir_all(&deep).unwrap();
+        fs::write(deep.join("leaf.txt"), b"deep").unwrap();
+
+        let root = BundleRoot::open(root_dir.path()).unwrap();
+        let err = root.collect_files().unwrap_err();
+        assert!(
+            err.to_string().contains("maximum directory depth"),
+            "unexpected error: {err:#}"
+        );
+    }
+
+    #[test]
+    fn collector_and_reader_enforce_bundle_file_count_and_size_caps() {
+        let mut by_file_size = BundleCollector::new();
+        assert!(
+            by_file_size
+                .push(
+                    vec!["big.bin".to_string()],
+                    MAX_FILE_BYTES + 1,
+                    FileIdentity::default()
+                )
+                .is_err()
+        );
+
+        let mut by_total_size = BundleCollector::new();
+        by_total_size
+            .push(
+                vec!["a.bin".to_string()],
+                MAX_FILE_BYTES,
+                FileIdentity::default(),
+            )
+            .unwrap();
+        by_total_size
+            .push(
+                vec!["b.bin".to_string()],
+                MAX_FILE_BYTES,
+                FileIdentity::default(),
+            )
+            .unwrap();
+        assert!(
+            by_total_size
+                .push(vec!["c.bin".to_string()], 1, FileIdentity::default())
+                .is_err()
+        );
+
+        let mut by_count = BundleCollector::new();
+        for idx in 0..MAX_BUNDLE_FILES {
+            by_count
+                .push(vec![format!("f{idx}.txt")], 1, FileIdentity::default())
+                .unwrap();
+        }
+        assert!(
+            by_count
+                .push(vec!["overflow.txt".to_string()], 1, FileIdentity::default())
+                .is_err()
+        );
+
+        let tmp = tempfile::NamedTempFile::new().unwrap();
+        let file = File::open(tmp.path()).unwrap();
+        assert!(read_exact_size(file, MAX_FILE_BYTES + 1, "big.bin").is_err());
     }
 }

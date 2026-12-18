@@ -1,26 +1,30 @@
 mod ai;
+mod app_session;
 mod auth;
 mod bundle_upload;
 mod commands;
 mod credentials;
 mod data;
+mod functions;
 mod http;
 mod mcp;
+mod products;
 mod project;
 mod references;
 mod user_commands;
 
+use std::process::ExitCode;
+
+use anyhow::Result;
 #[cfg(feature = "admin")]
 use anyhow::bail;
-use anyhow::Result;
-use clap::{parser::ValueSource, CommandFactory, FromArgMatches};
+use clap::{CommandFactory, FromArgMatches, parser::ValueSource};
 use commands::*;
-#[cfg(feature = "admin")]
-use reqwest::header;
 use reqwest::Client;
 #[cfg(feature = "admin")]
+use reqwest::header;
+#[cfg(feature = "admin")]
 use serde_json::json;
-use std::process::ExitCode;
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -38,12 +42,18 @@ async fn run() -> Result<()> {
         url,
         profile,
         token,
+        token_fd,
         command,
     } = Cli::from_arg_matches(&matches)?;
-    let token = token.as_deref().map(|token| credentials::TokenOverride {
-        token,
-        explicit_url: explicit_url.then_some(url.as_deref()).flatten(),
-    });
+    let token_from_fd = token_from_fd(token_fd);
+    let token =
+        token
+            .as_deref()
+            .or(token_from_fd.as_deref())
+            .map(|token| credentials::TokenOverride {
+                token,
+                explicit_url: explicit_url.then_some(url.as_deref()).flatten(),
+            });
     let profile_name = credentials::selected_profile(profile.as_deref())?;
     match command {
         Commands::Auth {
@@ -95,8 +105,32 @@ async fn run() -> Result<()> {
                 endpoint_profile(profile.as_deref(), url.as_deref(), &profile_name);
             references::import(&api_url, selected_profile, token, app_id, &path, stdin).await
         }
-        Commands::Publish { changelog } => {
-            user_commands::publish(profile.as_deref(), token, changelog.as_deref()).await
+        Commands::Dev { args } => project::dev(args),
+        Commands::Functions { app, command, json } => {
+            if matches!(command, functions::Command::Invoke { local: true, .. }) {
+                return functions::invoke_local(command).await;
+            }
+            if matches!(command, functions::Command::Bundle) {
+                return functions::print_bundle();
+            }
+            if matches!(command, functions::Command::Build) {
+                return functions::build_local(true);
+            }
+            let profile = endpoint_profile(profile.as_deref(), url.as_deref(), &profile_name);
+            let session = app_session::open_session(profile, url.as_deref(), token, app)?;
+            functions::run(session, command, json).await
+        }
+        Commands::Publish {
+            changelog,
+            sandbox_build,
+        } => {
+            user_commands::publish(
+                profile.as_deref(),
+                token,
+                changelog.as_deref(),
+                sandbox_build,
+            )
+            .await
         }
         Commands::Migrate => user_commands::migrate(profile.as_deref(), token).await,
         Commands::Info => user_commands::info(profile.as_deref(), token).await,
@@ -106,7 +140,7 @@ async fn run() -> Result<()> {
         Commands::Data { app, json, command } => {
             let selected_profile =
                 endpoint_profile(profile.as_deref(), url.as_deref(), &profile_name);
-            let session = data::open_session(selected_profile, url.as_deref(), token, app)?;
+            let session = app_session::open_session(selected_profile, url.as_deref(), token, app)?;
             match command {
                 DataCommands::Kv { command } => match command {
                     KvCommands::Ls {
@@ -150,6 +184,12 @@ async fn run() -> Result<()> {
                 },
             }
         }
+        Commands::Products { app, json, command } => {
+            let selected_profile =
+                endpoint_profile(profile.as_deref(), url.as_deref(), &profile_name);
+            let session = app_session::open_session(selected_profile, url.as_deref(), token, app)?;
+            products::run(&session, command, json).await
+        }
         Commands::Status => {
             let api_url = credentials::api_url_for(&profile_name, url.as_deref())?;
             let selected_profile =
@@ -160,6 +200,11 @@ async fn run() -> Result<()> {
             let api_url = credentials::api_url_for(&profile_name, url.as_deref())?;
             let selected_profile =
                 endpoint_profile(profile.as_deref(), url.as_deref(), &profile_name);
+            let account = ai::Account {
+                api_url: &api_url,
+                profile: selected_profile,
+                token,
+            };
             match command {
                 AiCommands::Image {
                     prompt,
@@ -168,17 +213,7 @@ async fn run() -> Result<()> {
                     size,
                     force,
                 } => {
-                    ai::generate_image(
-                        &api_url,
-                        selected_profile,
-                        token,
-                        &prompt,
-                        &output,
-                        tier.as_str(),
-                        &size,
-                        force,
-                    )
-                    .await
+                    ai::generate_image(account, &prompt, &output, tier.as_str(), &size, force).await
                 }
                 AiCommands::Audio {
                     prompt,
@@ -187,9 +222,7 @@ async fn run() -> Result<()> {
                     force,
                 } => {
                     ai::generate_audio(
-                        &api_url,
-                        selected_profile,
-                        token,
+                        account,
                         &prompt,
                         &output,
                         format.map(AudioFormat::as_str),
@@ -209,17 +242,17 @@ async fn run() -> Result<()> {
                     force,
                 } => {
                     ai::generate_video(
-                        &api_url,
-                        selected_profile,
-                        token,
+                        account,
                         &prompt,
                         &output,
-                        model.as_str(),
-                        duration,
-                        resolution.as_str(),
-                        ratio.as_str(),
-                        generate_audio,
-                        seed,
+                        ai::VideoOptions {
+                            model: model.as_str(),
+                            duration,
+                            resolution: resolution.as_str(),
+                            ratio: ratio.as_str(),
+                            generate_audio,
+                            seed,
+                        },
                         force,
                     )
                     .await
@@ -322,7 +355,7 @@ async fn run() -> Result<()> {
             let api_url = credentials::api_url_for(&profile_name, url.as_deref())?;
             let selected_profile =
                 endpoint_profile(profile.as_deref(), url.as_deref(), &profile_name);
-            run_admin(&api_url, selected_profile, token, command).await
+            admin::run_admin(&api_url, selected_profile, token, command).await
         }
     }
 }
@@ -333,6 +366,37 @@ fn endpoint_profile<'a>(
     default_profile: &'a str,
 ) -> Option<&'a str> {
     explicit_profile.or_else(|| explicit_url.is_none().then_some(default_profile))
+}
+
+pub(crate) fn token_from_fd(raw: Option<i32>) -> Option<String> {
+    #[cfg(unix)]
+    {
+        use std::{
+            io::Read,
+            os::fd::{FromRawFd, RawFd},
+        };
+        let raw: RawFd = raw?;
+        if raw < 3 {
+            return None;
+        }
+        // SAFETY: --token-fd names a pipe the parent opened for this process only; taking it
+        // closes the fd before build.command runs.
+        let mut file = unsafe { std::fs::File::from_raw_fd(raw) };
+        let mut buf = String::new();
+        file.read_to_string(&mut buf).ok()?;
+        drop(file);
+        let token = buf.trim();
+        if token.is_empty() {
+            None
+        } else {
+            Some(token.to_owned())
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = raw;
+        None
+    }
 }
 
 fn list_profiles() -> Result<()> {
@@ -352,555 +416,7 @@ fn list_profiles() -> Result<()> {
 }
 
 #[cfg(feature = "admin")]
-async fn run_admin(
-    url: &str,
-    profile: Option<&str>,
-    token_override: Option<credentials::TokenOverride<'_>>,
-    command: Commands,
-) -> Result<()> {
-    let token = match token_override {
-        Some(token) => Some(token.for_api(url)?.to_string()),
-        None => credentials::token_for(url, profile)?,
-    };
-    let mut headers = header::HeaderMap::new();
-    if let Some(token) = token {
-        let auth_value = format!("Bearer {}", token);
-        headers.insert(
-            header::AUTHORIZATION,
-            header::HeaderValue::from_str(&auth_value)?,
-        );
-    }
-
-    let client = Client::builder().default_headers(headers).build()?;
-
-    match command {
-        Commands::Health => {
-            let res = client.get(format!("{url}/health")).send().await?;
-            println!("Status: {}", res.status());
-            println!("{}", res.text().await?);
-        }
-        Commands::Presign { cid } => {
-            let payload = json!({ "cid": cid });
-            let res = client
-                .post(format!("{url}/uploads/presign"))
-                .json(&payload)
-                .send()
-                .await?;
-            println!("Status: {}", res.status());
-            println!("{}", res.text().await?);
-        }
-        Commands::Pull { cookie } => {
-            let cookie_val: serde_json::Value = cookie.map_or(json!(null), |c| {
-                serde_json::from_str(&c).unwrap_or(json!(c))
-            });
-
-            let payload = json!({
-                "profileID": "maypop-cli-profile",
-                "clientID": "maypop-cli-client",
-                "cookie": cookie_val,
-                "pullVersion": 1
-            });
-            let res = client
-                .post(format!("{url}/replicache/pull"))
-                .json(&payload)
-                .send()
-                .await?;
-            println!("Status: {}", res.status());
-            // Pretty-print the JSON response
-            if let Ok(json_res) = res.json::<serde_json::Value>().await {
-                println!("{}", serde_json::to_string_pretty(&json_res)?);
-            }
-        }
-        Commands::Explore { query, limit } => {
-            let mut req = client.get(format!("{url}/apps/explore"));
-
-            if let Some(q) = query {
-                req = req.query(&[("q", q)]);
-            }
-            if let Some(l) = limit {
-                req = req.query(&[("limit", l.to_string())]);
-            }
-
-            let res = req.send().await?;
-            println!("Status: {}", res.status());
-            if let Ok(json_res) = res.json::<serde_json::Value>().await {
-                println!("{}", serde_json::to_string_pretty(&json_res)?);
-            }
-        }
-        Commands::ExploreCustom {
-            query,
-            page,
-            limit,
-            debug,
-        } => {
-            let mut req = client.get(format!("{url}/apps/custom"));
-
-            if let Some(q) = query {
-                req = req.query(&[("q", q)]);
-            }
-            if let Some(p) = page {
-                req = req.query(&[("page", p.to_string())]);
-            }
-            if let Some(l) = limit {
-                req = req.query(&[("limit", l.to_string())]);
-            }
-            if debug {
-                req = req.query(&[("debug", "true")]);
-            }
-
-            let res = req.send().await?;
-            println!("Status: {}", res.status());
-            if let Ok(json_res) = res.json::<serde_json::Value>().await {
-                println!("{}", serde_json::to_string_pretty(&json_res)?);
-            }
-        }
-        Commands::CreateApp {
-            name,
-            description,
-            content_cid,
-            visibility,
-            id,
-            bundle_path,
-            bundle_entry,
-        } => {
-            let actual_cid = if let Some(cid) = content_cid {
-                cid
-            } else if let Some(path) = bundle_path {
-                bundle_upload::upload_directory(
-                    &client,
-                    url,
-                    std::path::Path::new(&path),
-                    &bundle_entry,
-                    bundle_upload::Routing::Spa,
-                )
-                .await?
-            } else {
-                bail!("content CID or bundle path required");
-            };
-
-            let app_id = id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-            let client_group_id = uuid::Uuid::new_v4().to_string();
-            let client_id = uuid::Uuid::new_v4().to_string();
-
-            let payload = json!({
-                "pushVersion": 1,
-                "profileID": "maypop-cli-profile",
-                "clientGroupID": client_group_id,
-                "mutations": [
-                    {
-                        "clientID": client_id,
-                        "id": 1, // Optimistic mutation ID
-                        "name": "createApp",
-                        "args": {
-                            "id": app_id,
-                            "name": name,
-                            "description": description,
-                            "contentCid": actual_cid,
-                            "visibility": visibility
-                        }
-                    }
-                ]
-            });
-            let res = client
-                .post(format!("{url}/replicache/push"))
-                .json(&payload)
-                .send()
-                .await?;
-
-            if !res.status().is_success() {
-                let status = res.status();
-                let body = res.text().await.unwrap_or_default();
-                bail!("server returned status {status}\n{body}\n\nHint: run `maypop auth` first");
-            }
-            println!("Status: {}", res.status());
-            println!("Created App ID: {}", app_id);
-        }
-        Commands::Quality { id, recompute } => {
-            let mut req = client.get(format!("{url}/apps/{id}/quality"));
-
-            if recompute {
-                req = req.query(&[("recompute", "true")]);
-            }
-
-            let res = req.send().await?;
-            println!("Status: {}", res.status());
-            if let Ok(json_res) = res.json::<serde_json::Value>().await {
-                println!("{}", serde_json::to_string_pretty(&json_res)?);
-            }
-        }
-        Commands::VisualQuality {
-            id,
-            width,
-            height,
-            full_page,
-            recompute,
-            model,
-        } => {
-            let mut req = client.get(format!("{url}/apps/{id}/visual-quality"));
-            if let Some(w) = width {
-                req = req.query(&[("width", w.to_string())]);
-            }
-            if let Some(h) = height {
-                req = req.query(&[("height", h.to_string())]);
-            }
-            if full_page {
-                req = req.query(&[("fullPage", "true")]);
-            }
-            if recompute {
-                req = req.query(&[("recompute", "true")]);
-            }
-            if let Some(m) = model {
-                req = req.query(&[("model", m)]);
-            }
-
-            let res = req.send().await?;
-            println!("Status: {}", res.status());
-            if let Ok(json_res) = res.json::<serde_json::Value>().await {
-                println!("{}", serde_json::to_string_pretty(&json_res)?);
-            }
-        }
-        Commands::Screenshot {
-            id,
-            output,
-            width,
-            height,
-            full_page,
-        } => {
-            let mut req = client.get(format!("{url}/apps/{id}/screenshot"));
-            if let Some(w) = width {
-                req = req.query(&[("width", w.to_string())]);
-            }
-            if let Some(h) = height {
-                req = req.query(&[("height", h.to_string())]);
-            }
-            if full_page {
-                req = req.query(&[("fullPage", "true")]);
-            }
-
-            let res = req.send().await?;
-            if !res.status().is_success() {
-                let status = res.status();
-                let body = res.text().await.unwrap_or_default();
-                bail!("server returned status {status}\n{body}\n\nHint: run `maypop auth` first");
-            }
-            println!("Status: {}", res.status());
-
-            let path = output.unwrap_or_else(|| format!("{id}.png"));
-            let bytes = res.bytes().await?;
-            std::fs::write(&path, &bytes)?;
-            println!("Wrote {} bytes to {}", bytes.len(), path);
-        }
-        Commands::UploadBundle { path, entry } => {
-            let bundle_id = bundle_upload::upload_directory(
-                &client,
-                url,
-                std::path::Path::new(&path),
-                &entry,
-                bundle_upload::Routing::Spa,
-            )
-            .await?;
-            println!("Successfully uploaded and confirmed bundle!");
-            println!("Bundle ID: {}", bundle_id);
-        }
-        _ => unreachable!("public commands are handled before admin dispatch"),
-    }
-
-    Ok(())
-}
+mod admin;
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use clap::{CommandFactory, Parser};
-
-    #[test]
-    fn default_binary_exposes_only_the_product_workflows() {
-        let command = Cli::command();
-        assert_eq!(command.get_version(), Some(env!("CARGO_PKG_VERSION")));
-        let visible = command
-            .get_subcommands()
-            .filter(|subcommand| !subcommand.is_hide_set())
-            .map(|subcommand| subcommand.get_name())
-            .filter(|name| *name != "help")
-            .collect::<Vec<_>>();
-
-        #[cfg(not(feature = "admin"))]
-        assert_eq!(
-            visible,
-            [
-                "auth",
-                "init",
-                "reference",
-                "publish",
-                "migrate",
-                "info",
-                "app",
-                "data",
-                "status",
-                "ai",
-                "mcp",
-                "profile"
-            ]
-        );
-        #[cfg(feature = "admin")]
-        for required in [
-            "auth",
-            "init",
-            "reference",
-            "publish",
-            "migrate",
-            "info",
-            "app",
-            "data",
-            "status",
-            "ai",
-            "mcp",
-            "profile",
-        ] {
-            assert!(visible.contains(&required));
-        }
-    }
-
-    #[test]
-    fn global_profile_and_url_are_accepted_after_auth() {
-        let cli = Cli::try_parse_from([
-            "maypop",
-            "auth",
-            "--profile",
-            "local",
-            "--url",
-            "http://localhost:3000",
-            "--no-browser",
-        ])
-        .unwrap();
-
-        assert_eq!(cli.profile.as_deref(), Some("local"));
-        assert_eq!(cli.url.as_deref(), Some("http://localhost:3000"));
-        assert!(matches!(
-            cli.command,
-            Commands::Auth {
-                no_browser: true,
-                ..
-            }
-        ));
-    }
-
-    #[test]
-    fn init_metadata_flags_are_optional_overrides() {
-        let cli = Cli::try_parse_from(["maypop", "init"]).unwrap();
-        assert!(matches!(
-            cli.command,
-            Commands::Init {
-                name: None,
-                description: None,
-                visibility: None,
-                ..
-            }
-        ));
-
-        let cli = Cli::try_parse_from([
-            "maypop",
-            "init",
-            "--name",
-            "CLI app",
-            "--description",
-            "CLI description",
-            "--visibility",
-            "public",
-        ])
-        .unwrap();
-        assert!(matches!(
-            cli.command,
-            Commands::Init {
-                name: Some(name),
-                description: Some(description),
-                visibility: Some(visibility),
-                ..
-            } if name == "CLI app" && description == "CLI description" && visibility == "public"
-        ));
-    }
-
-    #[test]
-    fn mcp_tools_and_calls_accept_app_scoped_agent_options() {
-        let tools =
-            Cli::try_parse_from(["maypop", "mcp", "docs", "search", "--app", "--json"]).unwrap();
-        assert!(matches!(
-            tools.command,
-            Commands::Mcp {
-                command: McpCommands::Tools {
-                    integration,
-                    app: true,
-                    json: true,
-                }
-            } if integration == "search"
-        ));
-
-        let call = Cli::try_parse_from([
-            "maypop",
-            "mcp",
-            "call",
-            "search",
-            "web_search",
-            "--app",
-            "--arguments",
-            r#"{"query":"Maypop SDK"}"#,
-        ])
-        .unwrap();
-        assert!(matches!(
-            call.command,
-            Commands::Mcp {
-                command: McpCommands::Call {
-                    integration,
-                    tool,
-                    arguments,
-                    app: true,
-                }
-            } if integration == "search"
-                && tool == "web_search"
-                && arguments == r#"{"query":"Maypop SDK"}"#
-        ));
-    }
-
-    /// Guards `--app`, `--json`, and `--yes` landing on the wrong command, and a prefix delete.
-    #[test]
-    fn data_commands_address_one_app_and_one_key() {
-        let app = "00000000-0000-0000-0000-0000000000aa";
-        let list = Cli::try_parse_from([
-            "maypop", "data", "kv", "ls", "--prefix", "notes/", "--limit", "10", "--cursor",
-            "notes/a", "--json", "--app", app,
-        ])
-        .unwrap();
-        assert!(matches!(
-            list.command,
-            Commands::Data {
-                app: Some(id),
-                json: true,
-                command: DataCommands::Kv {
-                    command: KvCommands::Ls {
-                        prefix: Some(prefix),
-                        limit: Some(10),
-                        cursor: Some(cursor),
-                    }
-                }
-            } if id.to_string() == app && prefix == "notes/" && cursor == "notes/a"
-        ));
-
-        let set = Cli::try_parse_from([
-            "maypop",
-            "data",
-            "--app",
-            app,
-            "kv",
-            "set",
-            "theme",
-            "@theme.json",
-            "--yes",
-        ])
-        .unwrap();
-        assert!(matches!(
-            set.command,
-            Commands::Data {
-                json: false,
-                command: DataCommands::Kv {
-                    command: KvCommands::Set {
-                        key,
-                        value,
-                        yes: true,
-                    }
-                },
-                ..
-            } if key == "theme" && value == "@theme.json"
-        ));
-
-        let put = Cli::try_parse_from([
-            "maypop",
-            "data",
-            "drive",
-            "put",
-            "hero.png",
-            "images/hero.png",
-        ])
-        .unwrap();
-        assert!(matches!(
-            put.command,
-            Commands::Data {
-                command: DataCommands::Drive {
-                    command: DriveCommands::Put {
-                        name: Some(name),
-                        yes: false,
-                        ..
-                    }
-                },
-                ..
-            } if name == "images/hero.png"
-        ));
-
-        assert!(
-            Cli::try_parse_from(["maypop", "data", "kv", "rm", "--prefix", "notes/", "theme"])
-                .is_err()
-        );
-    }
-
-    #[test]
-    fn ai_media_commands_parse_agent_facing_options() {
-        let image = Cli::try_parse_from([
-            "maypop",
-            "ai",
-            "image",
-            "--prompt",
-            "A paper garden",
-            "--output",
-            "Images/hero.png",
-            "--tier",
-            "quality",
-            "--size",
-            "2048x1536",
-        ])
-        .unwrap();
-        assert!(matches!(
-            image.command,
-            Commands::Ai {
-                command: AiCommands::Image {
-                    prompt,
-                    output,
-                    tier,
-                    size,
-                    force: false,
-                }
-            } if prompt == "A paper garden"
-                && output == std::path::Path::new("Images/hero.png")
-                && tier == ImageTier::Quality
-                && size == "2048x1536"
-        ));
-
-        let video = Cli::try_parse_from([
-            "maypop",
-            "ai",
-            "video",
-            "--prompt",
-            "Clouds moving over a city",
-            "--output",
-            "Video/intro.mp4",
-            "--model",
-            "quality",
-            "--duration",
-            "20",
-            "--ratio",
-            "21:9",
-            "--generate-audio",
-        ])
-        .unwrap();
-        assert!(matches!(
-            video.command,
-            Commands::Ai {
-                command: AiCommands::Video {
-                    model,
-                    duration: 20,
-                    ratio,
-                    generate_audio: true,
-                    ..
-                }
-            } if model == VideoModel::Quality && ratio == VideoRatio::TwentyOneNine
-        ));
-    }
-}
+mod tests;

@@ -1,11 +1,14 @@
 //! Local persistence for named Maypop CLI profiles.
 
-use anyhow::{bail, Context, Result};
+use std::{
+    collections::BTreeMap,
+    fs::{self, OpenOptions},
+    io::Write,
+    path::{Path, PathBuf},
+};
+
+use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
-use std::fs::{self, OpenOptions};
-use std::io::Write;
-use std::path::{Path, PathBuf};
 use url::Url;
 
 pub(crate) const DEFAULT_API_URL: &str = "https://api.app.maypop.ai";
@@ -72,20 +75,51 @@ pub(crate) struct SavedProfile {
     pub is_default: bool,
 }
 
-/// Return the credential path, honoring an explicit test/automation override.
+fn non_empty_env(name: &str) -> Option<std::ffi::OsString> {
+    std::env::var_os(name).filter(|value| !value.is_empty())
+}
+
+pub(crate) fn functions_toolchain() -> Option<PathBuf> {
+    non_empty_env("MAYPOP_FUNCTIONS_TOOLCHAIN_DIR").map(PathBuf::from)
+}
+
+pub(crate) fn is_sandbox_inner() -> bool {
+    non_empty_env("MAYPOP_AGENT_SANDBOX_INNER").is_some_and(|value| value == "1")
+}
+
+pub(crate) fn config_deny_dirs() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    if let Some(config_dir) = non_empty_env("MAYPOP_CONFIG_DIR") {
+        dirs.push(PathBuf::from(config_dir));
+    }
+    if let Some(xdg) = non_empty_env("XDG_CONFIG_HOME") {
+        dirs.push(PathBuf::from(xdg).join("maypop"));
+    }
+    dirs
+}
+
+pub(crate) fn strip_credentials(cmd: &mut std::process::Command) {
+    for (key, _) in std::env::vars_os() {
+        if key.to_string_lossy().starts_with("MAYPOP_EVE_") {
+            cmd.env_remove(key);
+        }
+    }
+    cmd.env_remove("MAYPOP_TOKEN")
+        .env_remove("MAYPOP_TOKEN_FD")
+        .env_remove("MAYPOP_BRIDGE_TOKEN");
+}
+
 pub(crate) fn path() -> Result<PathBuf> {
-    if let Some(directory) = std::env::var_os("MAYPOP_CONFIG_DIR") {
-        return Ok(PathBuf::from(directory).join("profiles.json"));
-    }
-    if let Some(directory) = std::env::var_os("XDG_CONFIG_HOME") {
-        return Ok(PathBuf::from(directory)
-            .join("maypop")
-            .join("profiles.json"));
-    }
-    if cfg!(windows) {
-        if let Some(directory) = std::env::var_os("APPDATA") {
+    let roots = [
+        ("MAYPOP_CONFIG_DIR", ""),
+        ("XDG_CONFIG_HOME", "maypop"),
+        #[cfg(windows)]
+        ("APPDATA", "maypop"),
+    ];
+    for (variable, subdirectory) in roots {
+        if let Some(directory) = std::env::var_os(variable) {
             return Ok(PathBuf::from(directory)
-                .join("maypop")
+                .join(subdirectory)
                 .join("profiles.json"));
         }
     }
@@ -98,7 +132,6 @@ pub(crate) fn path() -> Result<PathBuf> {
         .join("profiles.json"))
 }
 
-/// Resolve the selected profile name, falling back to the configured default.
 pub(crate) fn selected_profile(explicit: Option<&str>) -> Result<String> {
     if let Some(name) = explicit {
         validate_profile_name(name)?;
@@ -109,7 +142,6 @@ pub(crate) fn selected_profile(explicit: Option<&str>) -> Result<String> {
         .unwrap_or_else(|| FALLBACK_PROFILE.into()))
 }
 
-/// Resolve an API URL from an override or a saved profile.
 pub(crate) fn api_url_for(profile: &str, explicit_url: Option<&str>) -> Result<String> {
     if let Some(url) = explicit_url {
         return api_origin(url);
@@ -125,7 +157,6 @@ pub(crate) fn api_url_for(profile: &str, explicit_url: Option<&str>) -> Result<S
     )
 }
 
-/// Read the saved token for an API origin, preferring an explicitly named profile.
 pub(crate) fn token_for(api_url: &str, profile: Option<&str>) -> Result<Option<String>> {
     Ok(load_for(api_url, profile)?.map(|credentials| credentials.token))
 }
@@ -169,7 +200,6 @@ fn select_credentials(
         .cloned())
 }
 
-/// Read every saved credential for an API origin.
 pub(crate) fn all_for(api_url: &str) -> Result<Vec<Credentials>> {
     Ok(load_store(&path()?)?
         .into_iter()
@@ -178,7 +208,6 @@ pub(crate) fn all_for(api_url: &str) -> Result<Vec<Credentials>> {
         .collect())
 }
 
-/// Persist a login under a profile, retaining every other saved profile.
 pub(crate) fn save(profile: &str, credentials: Credentials) -> Result<PathBuf> {
     validate_profile_name(profile)?;
     let path = path()?;
@@ -186,7 +215,6 @@ pub(crate) fn save(profile: &str, credentials: Credentials) -> Result<PathBuf> {
     Ok(path)
 }
 
-/// List saved profiles in name order and identify the configured default.
 pub(crate) fn profiles() -> Result<Vec<SavedProfile>> {
     let Some(store) = load_store(&path()?)? else {
         return Ok(Vec::new());
@@ -203,7 +231,6 @@ pub(crate) fn profiles() -> Result<Vec<SavedProfile>> {
         .collect())
 }
 
-/// Make an existing profile the default for commands without `--profile`.
 pub(crate) fn set_default(profile: &str) -> Result<PathBuf> {
     validate_profile_name(profile)?;
     let path = path()?;

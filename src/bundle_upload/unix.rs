@@ -17,7 +17,7 @@ use rustix::{
 };
 
 use super::{
-    BundleCollector, LocalFile, MAX_WALK_DEPTH, is_local_only_name, read_exact_size,
+    BundleCollector, LocalFile, MAX_WALK_DEPTH, WalkMode, is_local_only_name, read_exact_size,
     validate_segment,
 };
 
@@ -62,6 +62,14 @@ impl BundleRoot {
     }
 
     pub(super) fn collect_files(&self) -> Result<Vec<LocalFile>> {
+        self.collect_with_mode(WalkMode::SkipSpecial)
+    }
+
+    pub(super) fn collect_files_strict(&self) -> Result<Vec<LocalFile>> {
+        self.collect_with_mode(WalkMode::RejectSpecial)
+    }
+
+    fn collect_with_mode(&self, mode: WalkMode) -> Result<Vec<LocalFile>> {
         let mut collector = BundleCollector::new();
         let mut segments = Vec::new();
         walk_dir(
@@ -69,6 +77,7 @@ impl BundleRoot {
             &self.display_path,
             &mut segments,
             &mut collector,
+            mode,
         )?;
         collector.finish(&self.display_path)
     }
@@ -179,6 +188,7 @@ fn walk_dir(
     root_display: &Path,
     segments: &mut Vec<String>,
     collector: &mut BundleCollector,
+    mode: WalkMode,
 ) -> Result<()> {
     let entries = read_dir_entries(dir_fd)
         .with_context(|| format!("could not scan {}", root_display.display()))?;
@@ -190,7 +200,7 @@ fn walk_dir(
         let resolved_type = match file_type {
             FileType::Unknown => match statat(dir_fd, &name, AtFlags::SYMLINK_NOFOLLOW) {
                 Ok(stat) => FileType::from_raw_mode(stat.st_mode),
-                Err(Errno::NOENT) => continue,
+                Err(Errno::NOENT) if mode == WalkMode::SkipSpecial => continue,
                 Err(err) => {
                     return Err(anyhow::Error::from(err)
                         .context(format!("could not scan {}", root_display.display())));
@@ -213,7 +223,11 @@ fn walk_dir(
                     Mode::empty(),
                 ) {
                     Ok(fd) => fd,
-                    Err(Errno::LOOP | Errno::NOTDIR | Errno::NOENT) => continue,
+                    Err(Errno::LOOP | Errno::NOTDIR | Errno::NOENT)
+                        if mode == WalkMode::SkipSpecial =>
+                    {
+                        continue;
+                    }
                     Err(err) => {
                         return Err(anyhow::Error::from(err)
                             .context(format!("could not scan {}", root_display.display())));
@@ -221,7 +235,7 @@ fn walk_dir(
                 };
                 let segment = validate_segment(os_name, root_display)?;
                 segments.push(segment);
-                let result = walk_dir(child_fd.as_fd(), root_display, segments, collector);
+                let result = walk_dir(child_fd.as_fd(), root_display, segments, collector, mode);
                 segments.pop();
                 result?;
             }
@@ -233,7 +247,7 @@ fn walk_dir(
                     Mode::empty(),
                 ) {
                     Ok(fd) => fd,
-                    Err(Errno::LOOP | Errno::NOENT) => continue,
+                    Err(Errno::LOOP | Errno::NOENT) if mode == WalkMode::SkipSpecial => continue,
                     Err(err) => {
                         return Err(anyhow::Error::from(err)
                             .context(format!("could not inspect {}", root_display.display())));
@@ -244,6 +258,12 @@ fn walk_dir(
                     .metadata()
                     .with_context(|| format!("could not inspect {}", root_display.display()))?;
                 if !metadata.is_file() {
+                    if mode == WalkMode::RejectSpecial {
+                        bail!(
+                            "build output {} contains unsupported non-regular entry",
+                            root_display.display()
+                        );
+                    }
                     continue;
                 }
                 let segment = validate_segment(os_name, root_display)?;
@@ -260,7 +280,15 @@ fn walk_dir(
                     },
                 )?;
             }
-            _ => continue,
+            _ => {
+                if mode == WalkMode::RejectSpecial {
+                    bail!(
+                        "build output {} contains unsupported non-regular entry",
+                        root_display.display()
+                    );
+                }
+                continue;
+            }
         }
     }
     Ok(())

@@ -17,6 +17,7 @@ function call(op, args) {
 
 const interfaces = {
   "maypop:baas/host": { call },
+  "maypop:baas/feed": { call: (op, args) => call(`feed-${op}`, args) },
   "wasi:clocks/monotonic-clock": { now: () => process.hrtime.bigint() },
   "wasi:clocks/wall-clock": {
     now() {

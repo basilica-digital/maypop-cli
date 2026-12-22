@@ -10,6 +10,7 @@
     "access": {"enum": ["any", "member", "admin", "owner", "none"]},
     "roles": {"type": "array", "items": {"enum": ["reader", "writer", "editor", "admin"]}},
     "notify": {"type": "boolean"},
+    "feed": {"type": "boolean"},
     "elevated": {"type": "boolean"},
     "quota_scope": {"enum": ["user", "app"]},
     "cost": {"type": "integer", "minimum": 1, "maximum": 100},

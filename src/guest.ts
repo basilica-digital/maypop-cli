@@ -1,3 +1,7 @@
+import {
+  call as callFeed,
+  type Operation as FeedOperation,
+} from "maypop:baas/feed@0.1.0";
 import { call, type Operation } from "maypop:baas/host@0.1.0";
 
 type Args = Record<string, unknown>;
@@ -118,6 +122,29 @@ export type NotifyUnsubscribeResult = {
   topic: string;
 };
 
+/** A card on Home. Posting is refused when a field breaks its limit or the card has any other field. */
+export type FeedCard = {
+  /** Names the card: 1-128 letters, digits and `_-/.:`. Each key holds one live card; posting it again replaces that card. */
+  key: string;
+  /** Required; at most 120 characters after trimming. */
+  title: string;
+  /** At most 1,000 characters after trimming; blank leaves it out. */
+  body?: string;
+  /** Where tapping the card opens your app: a path that starts with a single `/`. */
+  path?: string;
+};
+
+export type FeedPostResult = {
+  id: string;
+  /** `true` when the key already had a live card, which this post replaced in place. */
+  replaced: boolean;
+};
+
+export type FeedRemoveResult = {
+  /** `false` when the key had no live card. */
+  removed: boolean;
+};
+
 export type FunctionProduct = {
   id: string;
   sku: string;
@@ -138,6 +165,10 @@ export type FunctionOwnership =
 
 function request<T = unknown>(op: Operation, args: unknown = {}): T {
   return JSON.parse(call(op, JSON.stringify(args))) as T;
+}
+
+function feedRequest<T>(op: FeedOperation, args: unknown): T {
+  return JSON.parse(callFeed(op, JSON.stringify(args))) as T;
 }
 
 export function accept<T = null>(data?: T): AcceptDecision<T> {
@@ -268,6 +299,18 @@ export const notify = {
     request<NotifySubscribeResult>("notify-subscribe", args),
   unsubscribe: (args: NotifySubscriptionRequest): NotifyUnsubscribeResult =>
     request<NotifyUnsubscribeResult>("notify-unsubscribe", args),
+};
+
+/**
+ * Cards on Home; needs `feed = true` on the function. `post` adds a card or
+ * replaces the live card with the same key. `remove` takes the key's live card
+ * off Home, and posting that key again makes a new card.
+ */
+export const feed = {
+  post: (card: FeedCard): FeedPostResult =>
+    feedRequest<FeedPostResult>("post", card),
+  remove: (key: string): FeedRemoveResult =>
+    feedRequest<FeedRemoveResult>("remove", { key }),
 };
 
 export function emit(topic: string, data?: unknown): null {

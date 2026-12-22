@@ -119,6 +119,7 @@ pub(crate) async fn publish(
     explicit_token: Option<TokenOverride<'_>>,
     changelog: Option<&str>,
     sandbox_build: bool,
+    prebuilt_digest: Option<&str>,
 ) -> Result<()> {
     let repository = repository_root(std::env::current_dir()?)?;
     let app_id = required_app_id(&repository)?.to_string();
@@ -134,7 +135,25 @@ pub(crate) async fn publish(
     }
     let head = head_sha(&repository)?;
     let functions = crate::functions::build(&repository, sandbox_build)?;
-    let build = project::build(&repository, sandbox_build)?;
+    let resolved = project::resolve_build(&repository)?;
+    let (build, verified_bundle) = if let Some(expected) = prebuilt_digest {
+        let raw_output = repository.join(resolved.output_path());
+        let plan = project::validate_output(&repository, &resolved).context(
+            "prebuilt output validation failed for --prebuilt-digest; refusing unverified fallback build",
+        )?;
+        let bundle =
+            bundle_upload::VerifiedBundle::open_and_verify(&raw_output, &plan.entry, expected)
+                .context("prebuilt output verification failed for --prebuilt-digest")?
+                .context(
+                    "prebuilt output digest did not match --prebuilt-digest; refusing unverified fallback build",
+                )?;
+        (plan, Some(bundle))
+    } else {
+        (
+            project::execute_build(&repository, &resolved, sandbox_build)?,
+            None,
+        )
+    };
     if !isolated_git_output(
         &repository,
         &["diff", "--no-ext-diff", "--no-textconv", "--quiet"],
@@ -156,20 +175,51 @@ pub(crate) async fn publish(
     {
         bail!("the build modified tracked files; restore or commit them before publishing");
     }
-    println!(
-        "Built {} output at {}.",
-        build.framework,
-        build.output_directory.display()
-    );
+    if verified_bundle.is_some() {
+        println!(
+            "Built {} output at {} (verified prebuilt).",
+            build.framework,
+            build.output_directory.display()
+        );
+    } else {
+        println!(
+            "Built {} output at {}.",
+            build.framework,
+            build.output_directory.display()
+        );
+    }
 
-    push_head_to_app(&repository, &remote, &api_url, &token)
-        .context("Git push failed; fix the Git error and run `maypop publish` again")?;
-    let bundle_id = bundle_upload::upload_directory(
-        &http,
-        &api_url,
-        &build.output_directory,
-        &build.entry,
-        build.routing,
+    let push_repository = repository.clone();
+    let push_remote = remote.clone();
+    let push_api_url = api_url.clone();
+    let push_token = token.clone();
+    let bundle_id = push_and_upload(
+        move || push_head_to_app(&push_repository, &push_remote, &push_api_url, &push_token),
+        || async {
+            match verified_bundle {
+                Some(bundle) => {
+                    bundle_upload::upload_verified_bundle(
+                        &http,
+                        &api_url,
+                        bundle,
+                        &build.output_directory,
+                        &build.entry,
+                        build.routing,
+                    )
+                    .await
+                }
+                None => {
+                    bundle_upload::upload_directory(
+                        &http,
+                        &api_url,
+                        &build.output_directory,
+                        &build.entry,
+                        build.routing,
+                    )
+                    .await
+                }
+            }
+        },
     )
     .await?;
     if let Some(rating) = rating {
@@ -203,6 +253,22 @@ pub(crate) async fn publish(
         );
     }
     Ok(())
+}
+
+async fn push_and_upload<F, Fut>(
+    push: impl FnOnce() -> Result<()> + Send + 'static,
+    upload: F,
+) -> Result<String>
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = Result<String>>,
+{
+    let push_handle = tokio::task::spawn_blocking(push);
+    let (push_join, upload_result) = tokio::join!(push_handle, upload());
+    push_join
+        .context("Git push task failed unexpectedly")?
+        .context("Git push failed; fix the Git error and run `maypop publish` again")?;
+    upload_result
 }
 
 async fn app_remote(
@@ -585,5 +651,44 @@ mod tests {
             .unwrap();
             server.join().unwrap();
         }
+    }
+
+    #[tokio::test]
+    async fn push_and_upload_overlaps_git_push_with_bundle_upload_and_prioritizes_push_error() {
+        let (push_started_tx, push_started_rx) = tokio::sync::oneshot::channel();
+        let (upload_started_tx, upload_started_rx) = std::sync::mpsc::channel();
+
+        let bundle_id = push_and_upload(
+            move || {
+                let _ = push_started_tx.send(());
+                upload_started_rx
+                    .recv_timeout(std::time::Duration::from_secs(2))
+                    .expect("upload should start before git push finishes");
+                Ok(())
+            },
+            || async move {
+                tokio::time::timeout(std::time::Duration::from_secs(2), push_started_rx)
+                    .await
+                    .expect("git push should start concurrently")
+                    .expect("push channel");
+                let _ = upload_started_tx.send(());
+                Ok("bundle-123".to_owned())
+            },
+        )
+        .await
+        .expect("concurrent push and upload");
+        assert_eq!(bundle_id, "bundle-123");
+
+        let err = push_and_upload(
+            || bail!("remote rejected"),
+            || async { bail!("upload failed") },
+        )
+        .await
+        .expect_err("push failure should win");
+        assert!(
+            err.to_string()
+                .contains("Git push failed; fix the Git error and run `maypop publish` again"),
+            "unexpected error: {err:#}"
+        );
     }
 }

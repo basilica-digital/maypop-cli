@@ -126,6 +126,21 @@ pub(crate) struct BuildPlan {
     pub(crate) routing: Routing,
 }
 
+/// A parsed, validated framework build configuration before running its command.
+pub(crate) struct ResolvedBuild {
+    framework: Framework,
+    command: Option<Vec<String>>,
+    output: PathBuf,
+    entry: String,
+    routing: Routing,
+}
+
+impl ResolvedBuild {
+    pub(crate) fn output_path(&self) -> &Path {
+        &self.output
+    }
+}
+
 /// Network policy for a sandboxed build command.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum BuildNetwork {
@@ -133,8 +148,8 @@ pub(crate) enum BuildNetwork {
     Isolated,
 }
 
-/// Resolve the configured adapter, run its build, and validate its output.
-pub(crate) fn build(repository: &Path, sandbox_build: bool) -> Result<BuildPlan> {
+/// Resolve the configured adapter, command, and output paths without building yet.
+pub(crate) fn resolve_build(repository: &Path) -> Result<ResolvedBuild> {
     let config = load_config(repository)?;
     let framework = match config.build.framework {
         Framework::Auto => detect_framework(repository)?.context(
@@ -152,32 +167,52 @@ pub(crate) fn build(repository: &Path, sandbox_build: bool) -> Result<BuildPlan>
     let entry = config.build.entry.unwrap_or_else(|| "index.html".into());
     require_safe_relative_path(Path::new(&entry), "build.entry")?;
 
-    if let Some(command) = &command {
+    Ok(ResolvedBuild {
+        framework,
+        command,
+        output,
+        entry,
+        routing: defaults.routing,
+    })
+}
+
+/// Run the resolved build command (if any) and validate its output directory.
+pub(crate) fn execute_build(
+    repository: &Path,
+    resolved: &ResolvedBuild,
+    sandbox_build: bool,
+) -> Result<BuildPlan> {
+    if let Some(command) = &resolved.command {
         let (program, args) = command
             .split_first()
             .context("build.command in maypop.toml cannot be empty")?;
         println!("Building with {}...", command.join(" "));
-        let network = build_network_for_framework(framework);
+        let network = build_network_for_framework(resolved.framework);
         let status = sandboxed_build(program, args, repository, sandbox_build, network)?
             .status()
             .with_context(|| format!("could not run {program}"))?;
         if !status.success() {
-            bail!("{} build failed with {status}", framework);
+            bail!("{} build failed with {status}", resolved.framework);
         }
     }
+    validate_output(repository, resolved)
+}
 
-    let output_directory = repository.join(&output);
+/// Verify that the resolved output directory stays inside the repository and contains its entry
+/// file.
+pub(crate) fn validate_output(repository: &Path, resolved: &ResolvedBuild) -> Result<BuildPlan> {
+    let output_directory = repository.join(&resolved.output);
     if !output_directory.is_dir() {
-        if framework == Framework::Next && repository.join(".next").exists() {
+        if resolved.framework == Framework::Next && repository.join(".next").exists() {
             bail!(
                 "Next.js produced .next but no {}; set output: \"export\" in next.config and run publish again",
-                output.display()
+                resolved.output.display()
             );
         }
         bail!(
             "{} build output {} does not exist; override build.output in maypop.toml if needed",
-            framework,
-            output.display()
+            resolved.framework,
+            resolved.output.display()
         );
     }
     let root = std::fs::canonicalize(repository)?;
@@ -185,19 +220,19 @@ pub(crate) fn build(repository: &Path, sandbox_build: bool) -> Result<BuildPlan>
     if !output_directory.starts_with(&root) {
         bail!("build.output must stay inside the Git repository");
     }
-    if !output_directory.join(&entry).is_file() {
+    if !output_directory.join(&resolved.entry).is_file() {
         bail!(
             "{} build output does not contain {}",
             output_directory.display(),
-            entry
+            resolved.entry
         );
     }
 
     Ok(BuildPlan {
-        framework: framework.to_string(),
+        framework: resolved.framework.to_string(),
         output_directory,
-        entry,
-        routing: defaults.routing,
+        entry: resolved.entry.clone(),
+        routing: resolved.routing,
     })
 }
 

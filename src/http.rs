@@ -25,11 +25,13 @@ pub(crate) fn web_origin(api_url: &Url) -> Option<Url> {
 }
 
 /// Describe a failed Maypop response. A plan refusal says what to buy and where.
+/// A storage refusal prints the server's sentence.
 pub(crate) fn failure(status: StatusCode, body: &str) -> anyhow::Error {
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
     struct ApiError {
         code: String,
+        error: Option<String>,
         billing_url: Option<String>,
     }
     match serde_json::from_str::<ApiError>(body) {
@@ -40,6 +42,10 @@ pub(crate) fn failure(status: StatusCode, body: &str) -> anyhow::Error {
                 .unwrap_or_default();
             anyhow!("The Maypop CLI needs a Pro plan.{upgrade}")
         }
+        Ok(error) if error.code == "storage_quota_exceeded" => match error.error {
+            Some(text) if !text.is_empty() => anyhow!("{text}"),
+            _ => anyhow!("Maypop returned {status}: {body}"),
+        },
         _ => anyhow!("Maypop returned {status}: {body}"),
     }
 }
@@ -67,5 +73,14 @@ mod tests {
             body.len().to_string()
         );
         assert_eq!(request.headers()[header::CONTENT_TYPE], "application/json");
+    }
+
+    #[test]
+    fn a_storage_quota_refusal_prints_the_server_sentence() {
+        let body = r#"{"error":"This app's storage is full.","code":"storage_quota_exceeded","usedBytes":10,"limitBytes":10}"#;
+        let message = failure(StatusCode::PAYMENT_REQUIRED, body).to_string();
+        assert_eq!(message, "This app's storage is full.");
+        assert!(!message.contains("storage_quota_exceeded"));
+        assert!(!message.contains('{'));
     }
 }

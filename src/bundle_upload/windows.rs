@@ -42,7 +42,7 @@ use windows_sys::{
 };
 
 use super::{
-    BundleCollector, LocalFile, MAX_WALK_DEPTH, is_local_only_name, read_exact_size,
+    BundleCollector, LocalFile, MAX_WALK_DEPTH, WalkMode, is_local_only_name, read_exact_size,
     validate_segment,
 };
 
@@ -89,6 +89,14 @@ impl BundleRoot {
     }
 
     pub(super) fn collect_files(&self) -> Result<Vec<LocalFile>> {
+        self.collect_with_mode(WalkMode::SkipSpecial)
+    }
+
+    pub(super) fn collect_files_strict(&self) -> Result<Vec<LocalFile>> {
+        self.collect_with_mode(WalkMode::RejectSpecial)
+    }
+
+    fn collect_with_mode(&self, mode: WalkMode) -> Result<Vec<LocalFile>> {
         let mut collector = BundleCollector::new();
         let mut segments = Vec::new();
         walk_dir(
@@ -96,6 +104,7 @@ impl BundleRoot {
             &self.display_path,
             &mut segments,
             &mut collector,
+            mode,
         )?;
         collector.finish(&self.display_path)
     }
@@ -356,6 +365,7 @@ fn walk_dir(
     root_display: &Path,
     segments: &mut Vec<String>,
     collector: &mut BundleCollector,
+    mode: WalkMode,
 ) -> Result<()> {
     let entries = read_dir_entries(dir)
         .with_context(|| format!("could not scan {}", root_display.display()))?;
@@ -365,6 +375,12 @@ fn walk_dir(
             continue;
         }
         if is_reparse_point(attributes) {
+            if mode == WalkMode::RejectSpecial {
+                bail!(
+                    "build output {} contains unsupported non-regular entry",
+                    root_display.display()
+                );
+            }
             continue;
         }
         if is_directory(attributes) {
@@ -376,7 +392,11 @@ fn walk_dir(
             }
             let child_dir = match open_relative_dir(dir, &mut name_utf16) {
                 Ok(child) => child,
-                Err(STATUS_OBJECT_NAME_NOT_FOUND | STATUS_NOT_A_DIRECTORY) => continue,
+                Err(STATUS_OBJECT_NAME_NOT_FOUND | STATUS_NOT_A_DIRECTORY)
+                    if mode == WalkMode::SkipSpecial =>
+                {
+                    continue;
+                }
                 Err(status) => {
                     return Err(anyhow::Error::from(ntstatus_to_io_error(status))
                         .context(format!("could not scan {}", root_display.display())));
@@ -385,17 +405,27 @@ fn walk_dir(
             let info = handle_info(&child_dir)
                 .with_context(|| format!("could not inspect {}", root_display.display()))?;
             if is_reparse_point(info.attributes) || !is_directory(info.attributes) {
+                if mode == WalkMode::RejectSpecial {
+                    bail!(
+                        "build output {} contains unsupported non-regular entry",
+                        root_display.display()
+                    );
+                }
                 continue;
             }
             let segment = validate_segment(&os_name, root_display)?;
             segments.push(segment);
-            let result = walk_dir(&child_dir, root_display, segments, collector);
+            let result = walk_dir(&child_dir, root_display, segments, collector, mode);
             segments.pop();
             result?;
         } else if is_regular_file(attributes) {
             let file = match open_relative_file(dir, &mut name_utf16) {
                 Ok(file) => file,
-                Err(STATUS_OBJECT_NAME_NOT_FOUND | STATUS_FILE_IS_A_DIRECTORY) => continue,
+                Err(STATUS_OBJECT_NAME_NOT_FOUND | STATUS_FILE_IS_A_DIRECTORY)
+                    if mode == WalkMode::SkipSpecial =>
+                {
+                    continue;
+                }
                 Err(status) => {
                     return Err(anyhow::Error::from(ntstatus_to_io_error(status))
                         .context(format!("could not inspect {}", root_display.display())));
@@ -404,12 +434,23 @@ fn walk_dir(
             let info = handle_info(&file)
                 .with_context(|| format!("could not inspect {}", root_display.display()))?;
             if is_reparse_point(info.attributes) || !is_regular_file(info.attributes) {
+                if mode == WalkMode::RejectSpecial {
+                    bail!(
+                        "build output {} contains unsupported non-regular entry",
+                        root_display.display()
+                    );
+                }
                 continue;
             }
             let segment = validate_segment(&os_name, root_display)?;
             let mut file_segments = segments.clone();
             file_segments.push(segment);
             collector.push(file_segments, info.identity.size, info.identity)?;
+        } else if mode == WalkMode::RejectSpecial {
+            bail!(
+                "build output {} contains unsupported non-regular entry",
+                root_display.display()
+            );
         }
     }
     Ok(())

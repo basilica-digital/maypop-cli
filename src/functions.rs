@@ -195,8 +195,11 @@ pub(crate) fn build(root: &Path, sandbox: bool) -> Result<Option<Value>> {
     let host = dir.path().join("host.js");
     fs::write(&guest, include_str!("guest.ts"))?;
     fs::write(&host, "export const call = globalThis.__maypopCall;")?;
+    let feed = dir.path().join("feed.js");
+    fs::write(&feed, "export const call = globalThis.__maypopFeedCall;")?;
     let canonical_guest = guest.canonicalize()?;
     let canonical_host = host.canonicalize()?;
+    let canonical_feed = feed.canonicalize()?;
     let mut bundle = serde_json::Map::new();
     let functions = functions.as_object().context("expected [functions.name]")?;
     ensure!(functions.len() <= 16, "declare at most 16 functions");
@@ -258,6 +261,7 @@ pub(crate) fn build(root: &Path, sandbox: bool) -> Result<Option<Value>> {
                     ))
                     .arg(format!("--alias:maypop-functions={}", guest.display()))
                     .arg(format!("--alias:maypop:baas/host@0.1.0={}", host.display()))
+                    .arg(format!("--alias:maypop:baas/feed@0.1.0={}", feed.display()))
                     .stderr(std::process::Stdio::inherit())
                     .output()
                     .context("install esbuild or set MAYPOP_FUNCTIONS_TOOLCHAIN_DIR")?;
@@ -269,7 +273,12 @@ pub(crate) fn build(root: &Path, sandbox: bool) -> Result<Option<Value>> {
                     name,
                     root,
                     &allowed_root,
-                    &[&canonical_entry, &canonical_guest, &canonical_host],
+                    &[
+                        &canonical_entry,
+                        &canonical_guest,
+                        &canonical_host,
+                        &canonical_feed,
+                    ],
                     &meta_file,
                 )?;
                 let mut bytes = Vec::new();

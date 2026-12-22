@@ -5,8 +5,11 @@ use std::{collections::HashMap, ffi::OsStr, fs::File, io::Read, path::Path};
 use anyhow::{Context, Result, bail};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use crate::{http, user_commands::successful_json};
+
+mod mime;
 
 #[cfg(unix)]
 mod unix;
@@ -22,6 +25,7 @@ const MAX_BUNDLE_FILES: usize = 2000;
 const MAX_FILE_BYTES: u64 = 50 * 1024 * 1024;
 const MAX_BUNDLE_TOTAL_BYTES: u64 = 100 * 1024 * 1024;
 const MAX_WALK_DEPTH: usize = 64;
+const PREBUILT_BUNDLE_DIGEST_PREFIX: &[u8] = b"maypop-prebuilt-bundle-v1\n";
 
 /// Document-routing behavior attached to an uploaded bundle.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -75,6 +79,85 @@ struct PresignedUpload {
     cid: String,
 }
 
+/// How directory traversal handles symlinks, FIFOs, and other non-regular entries.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum WalkMode {
+    SkipSpecial,
+    RejectSpecial,
+}
+
+/// An fd-pinned build output directory whose canonical SHA-256 digest was verified.
+pub(crate) struct VerifiedBundle {
+    root: BundleRoot,
+    files: Vec<VerifiedFile>,
+}
+
+struct VerifiedFile {
+    local: LocalFile,
+    sha256: [u8; 32],
+}
+
+fn is_valid_sha256_hex(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+fn hex_lower(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &byte in bytes {
+        out.push(HEX[(byte >> 4) as usize] as char);
+        out.push(HEX[(byte & 0x0f) as usize] as char);
+    }
+    out
+}
+
+impl VerifiedBundle {
+    /// Open `directory` without following symlinks and verify its canonical SHA-256 digest.
+    pub(crate) fn open_and_verify(
+        directory: &Path,
+        entry: &str,
+        expected_digest: &str,
+    ) -> Result<Option<Self>> {
+        if !is_valid_sha256_hex(expected_digest) {
+            return Ok(None);
+        }
+        let root = BundleRoot::open(directory)?;
+        let files = root.collect_files_strict()?;
+        if !files.iter().any(|file| file.manifest.path == entry) {
+            return Ok(None);
+        }
+        let mut hasher = Sha256::new();
+        hasher.update(PREBUILT_BUNDLE_DIGEST_PREFIX);
+        let mut verified_files = Vec::with_capacity(files.len());
+        for local in files {
+            let bytes = root.read_verified(&local)?;
+            let file_hash: [u8; 32] = Sha256::digest(&bytes).into();
+            hasher.update(b"file\0");
+            hasher.update(local.manifest.path.as_bytes());
+            hasher.update(b"\0");
+            hasher.update(local.manifest.size.to_string().as_bytes());
+            hasher.update(b"\0");
+            hasher.update(&bytes);
+            hasher.update(b"\n");
+            verified_files.push(VerifiedFile {
+                local,
+                sha256: file_hash,
+            });
+        }
+        let actual = hex_lower(&hasher.finalize());
+        if actual != expected_digest {
+            return Ok(None);
+        }
+        Ok(Some(Self {
+            root,
+            files: verified_files,
+        }))
+    }
+}
+
 /// Upload a built directory directly to object storage and confirm its entry point.
 pub(crate) async fn upload_directory(
     client: &Client,
@@ -84,8 +167,50 @@ pub(crate) async fn upload_directory(
     routing: Routing,
 ) -> Result<String> {
     let root = BundleRoot::open(directory)?;
-    let files = root.collect_files()?;
-    if !files.iter().any(|file| file.manifest.path == entry) {
+    let files = root
+        .collect_files()?
+        .into_iter()
+        .map(|local| (local, None))
+        .collect::<Vec<_>>();
+    upload_collected(client, api_url, &root, directory, files, entry, routing).await
+}
+
+/// Upload an already digest-verified bundle, re-checking each file's SHA-256 on read.
+pub(crate) async fn upload_verified_bundle(
+    client: &Client,
+    api_url: &str,
+    bundle: VerifiedBundle,
+    directory: &Path,
+    entry: &str,
+    routing: Routing,
+) -> Result<String> {
+    let files = bundle
+        .files
+        .into_iter()
+        .map(|file| (file.local, Some(file.sha256)))
+        .collect::<Vec<_>>();
+    upload_collected(
+        client,
+        api_url,
+        &bundle.root,
+        directory,
+        files,
+        entry,
+        routing,
+    )
+    .await
+}
+
+async fn upload_collected(
+    client: &Client,
+    api_url: &str,
+    root: &BundleRoot,
+    directory: &Path,
+    files: Vec<(LocalFile, Option<[u8; 32]>)>,
+    entry: &str,
+    routing: Routing,
+) -> Result<String> {
+    if !files.iter().any(|(file, _)| file.manifest.path == entry) {
         bail!(
             "build output {} does not contain its entry point {entry}",
             directory.display()
@@ -95,7 +220,7 @@ pub(crate) async fn upload_directory(
     let response = http::json(
         client.post(format!("{}/bundles/presign", trim_url(api_url))),
         &PresignRequest {
-            files: files.iter().map(|file| &file.manifest).collect(),
+            files: files.iter().map(|(file, _)| &file.manifest).collect(),
             entry,
             routing,
         },
@@ -112,14 +237,14 @@ pub(crate) async fn upload_directory(
     }
     let local_files = files
         .into_iter()
-        .map(|file| (file.manifest.path.clone(), file))
+        .map(|(file, expected_sha256)| (file.manifest.path.clone(), (file, expected_sha256)))
         .collect::<HashMap<_, _>>();
 
     for file in presigned.files {
-        let local_file = local_files
+        let (local_file, expected_sha256) = local_files
             .get(&file.path)
             .with_context(|| format!("Maypop requested an unknown build file {}", file.path))?;
-        upload_bundle_file(&root, &file, local_file).await?;
+        upload_bundle_file(root, &file, local_file, *expected_sha256).await?;
     }
 
     let response = http::empty(client.post(format!(
@@ -138,8 +263,8 @@ pub(crate) async fn upload_image(client: &Client, api_url: &str, path: &Path) ->
     if !path.is_file() {
         bail!("thumbnail {} is not a file", path.display());
     }
-    let mime = mime_guess::from_path(path).first_or_octet_stream();
-    if mime.type_().as_str() != "image" {
+    let mime = mime::read_file_mime(path)?;
+    if !mime.starts_with("image/") {
         bail!("thumbnail {} is not a recognized image", path.display());
     }
     upload_confirmed_file(client, api_url, path, "thumbnail").await
@@ -268,8 +393,18 @@ async fn upload_bundle_file(
     root: &BundleRoot,
     file: &PresignedFile,
     local_file: &LocalFile,
+    expected_sha256: Option<[u8; 32]>,
 ) -> Result<()> {
     let bytes = root.read_verified(local_file)?;
+    if let Some(expected) = expected_sha256 {
+        let actual: [u8; 32] = Sha256::digest(&bytes).into();
+        if actual != expected {
+            bail!(
+                "build file {} changed between verification and upload",
+                local_file.manifest.path
+            );
+        }
+    }
     let name = local_file
         .segments
         .last()
@@ -291,11 +426,9 @@ async fn upload_to_policy(
     local_path: &Path,
     label: &str,
 ) -> Result<()> {
-    let mime = mime_guess::from_path(local_path)
-        .first_or_octet_stream()
-        .to_string();
     let bytes = std::fs::read(local_path)
         .with_context(|| format!("could not read {}", local_path.display()))?;
+    let mime = mime::resolve_upload_mime(local_path, &bytes);
     let name = local_path
         .file_name()
         .and_then(|value| value.to_str())
@@ -719,5 +852,137 @@ mod tests {
         let tmp = tempfile::NamedTempFile::new().unwrap();
         let file = File::open(tmp.path()).unwrap();
         assert!(read_exact_size(file, MAX_FILE_BYTES + 1, "big.bin").is_err());
+    }
+
+    fn canonical_digest(entries: &[(&str, &[u8])]) -> String {
+        let mut sorted = entries.to_vec();
+        sorted.sort_by_key(|(path, _)| *path);
+        let mut hasher = Sha256::new();
+        hasher.update(PREBUILT_BUNDLE_DIGEST_PREFIX);
+        for (path, bytes) in sorted {
+            hasher.update(b"file\0");
+            hasher.update(path.as_bytes());
+            hasher.update(b"\0");
+            hasher.update(bytes.len().to_string().as_bytes());
+            hasher.update(b"\0");
+            hasher.update(bytes);
+            hasher.update(b"\n");
+        }
+        hex_lower(&hasher.finalize())
+    }
+
+    #[test]
+    fn verified_bundle_accepts_exact_digest_and_rejects_tampering_or_malformed_hex() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("assets")).unwrap();
+        fs::write(dir.path().join("index.html"), b"<h1>hello</h1>").unwrap();
+        fs::write(dir.path().join("assets/app.js"), b"console.log(1);").unwrap();
+
+        let expected = canonical_digest(&[
+            ("assets/app.js", b"console.log(1);"),
+            ("index.html", b"<h1>hello</h1>"),
+        ]);
+
+        assert!(
+            VerifiedBundle::open_and_verify(dir.path(), "index.html", &expected)
+                .unwrap()
+                .is_some()
+        );
+        assert!(
+            VerifiedBundle::open_and_verify(dir.path(), "index.html", &expected.to_uppercase())
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            VerifiedBundle::open_and_verify(dir.path(), "index.html", "short")
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            VerifiedBundle::open_and_verify(dir.path(), "missing.html", &expected)
+                .unwrap()
+                .is_none()
+        );
+
+        fs::write(dir.path().join("assets/app.js"), b"console.log(2);").unwrap();
+        assert!(
+            VerifiedBundle::open_and_verify(dir.path(), "index.html", &expected)
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn verified_bundle_rejects_symlink_output_directory() {
+        let parent = tempfile::tempdir().unwrap();
+        let real = parent.path().join("real");
+        fs::create_dir_all(&real).unwrap();
+        fs::write(real.join("index.html"), b"<h1>hi</h1>").unwrap();
+        let link = parent.path().join("dist");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+
+        let expected = canonical_digest(&[("index.html", b"<h1>hi</h1>")]);
+        assert!(VerifiedBundle::open_and_verify(&link, "index.html", &expected).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn verified_bundle_rejects_symlink_inside_output_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("index.html"), b"<h1>hi</h1>").unwrap();
+        std::os::unix::fs::symlink("index.html", dir.path().join("alias.html")).unwrap();
+        let expected = canonical_digest(&[("index.html", b"<h1>hi</h1>")]);
+        assert!(VerifiedBundle::open_and_verify(dir.path(), "index.html", &expected).is_err());
+    }
+
+    #[tokio::test]
+    async fn upload_verified_bundle_aborts_on_same_size_in_place_mutation() {
+        let dir = tempfile::tempdir().unwrap();
+        let index = dir.path().join("index.html");
+        fs::write(&index, b"<h1>good</h1>").unwrap();
+        let expected = canonical_digest(&[("index.html", b"<h1>good</h1>")]);
+        let verified = VerifiedBundle::open_and_verify(dir.path(), "index.html", &expected)
+            .unwrap()
+            .expect("expected digest match");
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base_url = format!("http://{}", listener.local_addr().unwrap());
+        let server_url = base_url.clone();
+        let server = std::thread::spawn(move || {
+            let (mut presign_stream, _) = listener.accept().unwrap();
+            let (_headers, _body) = read_http_request(&mut presign_stream);
+            let presign_resp = serde_json::json!({
+                "bundleId": "bundle-tampered",
+                "files": [{
+                    "path": "index.html",
+                    "url": format!("{server_url}/upload/index.html"),
+                    "fields": {"key": "index.html"}
+                }]
+            });
+            write_http_response(&mut presign_stream, "200 OK", &presign_resp.to_string());
+        });
+
+        let mut file = fs::OpenOptions::new().write(true).open(&index).unwrap();
+        std::io::Write::write_all(&mut file, b"<h1>evil</h1>").unwrap();
+        drop(file);
+
+        let http = Client::new();
+        let err = upload_verified_bundle(
+            &http,
+            &base_url,
+            verified,
+            dir.path(),
+            "index.html",
+            Routing::Spa,
+        )
+        .await
+        .unwrap_err();
+        server.join().unwrap();
+        assert!(
+            err.to_string()
+                .contains("changed between verification and upload"),
+            "unexpected error: {err:#}"
+        );
     }
 }

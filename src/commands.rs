@@ -91,6 +91,8 @@ pub(crate) enum Commands {
         changelog: Option<String>,
         #[arg(long = "sandbox-build", hide = true)]
         sandbox_build: bool,
+        #[arg(long = "prebuilt-digest", hide = true)]
+        prebuilt_digest: Option<String>,
     },
     /// Move the Git remote onto this app's repository and push HEAD
     Migrate,
@@ -213,23 +215,18 @@ pub(crate) enum Commands {
     #[cfg(feature = "admin")]
     /// Save a PNG screenshot of a public app.
     ///
-    /// Renders the app's current bundle on the server (static preview —
-    /// app-session data won't load) and writes the resulting PNG to disk.
+    /// Downloads the capture the render worker cached when the app's current
+    /// bundle was published (static preview — app-session data won't load).
+    /// An app with no cached capture yet returns 404.
     Screenshot {
         /// The app ID (UUID)
         id: String,
         /// Output path for the PNG (defaults to <id>.png)
         #[arg(short, long)]
         output: Option<String>,
-        /// Viewport width in CSS pixels (default 1280)
-        #[arg(long)]
-        width: Option<u32>,
-        /// Viewport height in CSS pixels (default 800)
-        #[arg(long)]
-        height: Option<u32>,
-        /// Capture the full scrollable page, not just the viewport
-        #[arg(long)]
-        full_page: bool,
+        /// Cached capture to download: `full` (1280x800) or `card` (640x400)
+        #[arg(long, value_enum, default_value_t = ScreenshotPreset::Full)]
+        preset: ScreenshotPreset,
     },
     #[cfg(feature = "admin")]
     /// Upload a local directory as a bundle to GCS
@@ -241,6 +238,23 @@ pub(crate) enum Commands {
         #[arg(short, long, default_value = "index.html")]
         entry: String,
     },
+}
+
+#[cfg(feature = "admin")]
+#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub(crate) enum ScreenshotPreset {
+    Full,
+    Card,
+}
+
+#[cfg(feature = "admin")]
+impl ScreenshotPreset {
+    pub(crate) fn query_value(self) -> &'static str {
+        match self {
+            Self::Full => "full",
+            Self::Card => "card",
+        }
+    }
 }
 
 #[derive(Subcommand)]

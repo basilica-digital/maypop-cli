@@ -123,12 +123,14 @@ async fn run() -> Result<()> {
         Commands::Publish {
             changelog,
             sandbox_build,
+            prebuilt_digest,
         } => {
             user_commands::publish(
                 profile.as_deref(),
                 token,
                 changelog.as_deref(),
                 sandbox_build,
+                prebuilt_digest.as_deref(),
             )
             .await
         }

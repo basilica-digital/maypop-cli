@@ -14,6 +14,21 @@ export function instantiate(load, imports) {
   function string(ptr, len) {
     return Buffer.from(core.memory.buffer, ptr, len).toString();
   }
+  function lower(api, names) {
+    return {
+      call(op, ptr, len, result) {
+        let response, error = 0;
+        try {
+          response = api.call(names[op], string(ptr, len));
+        } catch (reason) {
+          error = 1;
+          response = String(reason);
+        }
+        const [start, size] = write(response);
+        new Uint32Array(core.memory.buffer, result, 3).set([error, start, size]);
+      },
+    };
+  }
   const core = new WebAssembly.Instance(load("../quickjs.wasm"), {
     wasi_snapshot_preview1: {
       clock_time_get(id, precision, ptr) {
@@ -22,19 +37,8 @@ export function instantiate(load, imports) {
         return 0;
       },
     },
-    "maypop:baas/host@0.1.0": {
-      call(op, ptr, len, result) {
-        let response, error = 0;
-        try {
-          response = imports["maypop:baas/host"].call(operations[op], string(ptr, len));
-        } catch (reason) {
-          error = 1;
-          response = String(reason);
-        }
-        const [start, size] = write(response);
-        new Uint32Array(core.memory.buffer, result, 3).set([error, start, size]);
-      },
-    },
+    "maypop:baas/host@0.1.0": lower(imports["maypop:baas/host"], operations),
+    "maypop:baas/feed@0.1.0": lower(imports["maypop:baas/feed"], ["post", "remove"]),
   }).exports;
   core._initialize();
   return {

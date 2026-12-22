@@ -163,25 +163,12 @@ pub(super) async fn run_admin(
             println!("Status: {}", res.status());
             println!("Created App ID: {}", app_id);
         }
-        Commands::Screenshot {
-            id,
-            output,
-            width,
-            height,
-            full_page,
-        } => {
-            let mut req = client.get(format!("{url}/apps/{id}/screenshot"));
-            if let Some(w) = width {
-                req = req.query(&[("width", w.to_string())]);
-            }
-            if let Some(h) = height {
-                req = req.query(&[("height", h.to_string())]);
-            }
-            if full_page {
-                req = req.query(&[("fullPage", "true")]);
-            }
-
-            let res = req.send().await?;
+        Commands::Screenshot { id, output, preset } => {
+            let res = client
+                .get(format!("{url}/apps/{id}/screenshot"))
+                .query(&[("preset", preset.query_value())])
+                .send()
+                .await?;
             if !res.status().is_success() {
                 let status = res.status();
                 let body = res.text().await.unwrap_or_default();

@@ -5,6 +5,12 @@ All notable changes to the Maypop CLI are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project uses [Semantic Versioning](https://semver.org/).
 
+## 0.8.1 - 2026-12-22
+
+### Fixed
+
+- A storage-full refusal now prints the server's sentence instead of the raw error body.
+
 ## 0.8.0 - 2026-12-17
 
 ### Added

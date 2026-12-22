@@ -64,21 +64,30 @@ fn data_kv_rm_refuses_prefix_deletes() {
 }
 
 #[test]
-fn sandbox_build_is_off_unless_the_hidden_flag_is_set() {
+fn hidden_publish_flags_default_off_and_parse_when_set() {
     let off = Cli::try_parse_from(["maypop", "publish"]).unwrap();
     assert!(matches!(
         off.command,
         Commands::Publish {
             sandbox_build: false,
             changelog: None,
+            prebuilt_digest: None,
         }
     ));
-    let on = Cli::try_parse_from(["maypop", "publish", "--sandbox-build"]).unwrap();
+    let on = Cli::try_parse_from([
+        "maypop",
+        "publish",
+        "--sandbox-build",
+        "--prebuilt-digest",
+        "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    ])
+    .unwrap();
     assert!(matches!(
         on.command,
         Commands::Publish {
             sandbox_build: true,
             changelog: None,
-        }
+            prebuilt_digest: Some(ref digest),
+        } if digest == "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
     ));
 }

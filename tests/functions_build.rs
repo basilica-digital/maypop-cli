@@ -12,6 +12,7 @@ fn build_diagnoses_bad_manifests_before_compiling() {
         ("origins", "origins=[]"),
         ("unknown", "unknown=true"),
         ("cost", "cost=101"),
+        ("feed", "feed='yes'"),
         ("quota_scope", "quota_scope='owner'"),
         ("triggers", "triggers=[{on_kv_change=''}]"),
         (
@@ -80,6 +81,82 @@ fn shared_compiler_builds_a_guest_in_an_app_without_node_modules() {
     assert!((1..512 * 1024).contains(&bundle.len()));
     assert!(!root.join(".maypop/functions/score.wasm").exists());
     assert!(!root.join("node_modules").exists());
+}
+
+#[test]
+fn a_feed_function_built_offline_posts_through_the_feed_interface() {
+    let sdk = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../sdk");
+    let has_node = Command::new("node").arg("--version").output().is_ok();
+    if !sdk.join("node_modules/.bin/esbuild").is_file() || !has_node {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(
+        root.join("maypop.toml"),
+        "[functions.daily]\nsource='daily.ts'\nfeed=true",
+    )
+    .unwrap();
+    fs::write(
+        root.join("daily.ts"),
+        "import { accept, feed } from '@basilica-digital/maypop-sdk/functions'; \
+         export default () => accept(feed.post({ key: 'daily', title: 'Today' }));",
+    )
+    .unwrap();
+    let build = Command::new(env!("CARGO_BIN_EXE_maypop"))
+        .env("MAYPOP_FUNCTIONS_TOOLCHAIN_DIR", &sdk)
+        .current_dir(root)
+        .args(["functions", "build"])
+        .output()
+        .unwrap();
+    assert!(
+        build.status.success(),
+        "{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(root.join(".maypop/functions/manifest.json")).unwrap())
+            .unwrap();
+    assert_eq!(manifest["functions"]["daily"]["feed"], true);
+    let worker = root
+        .join(".maypop/functions")
+        .join(manifest["revision"].as_str().unwrap())
+        .join("daily/worker.mjs");
+    let host = r#"
+        import { Worker } from "node:worker_threads";
+        const buffer = new SharedArrayBuffer(1 << 16);
+        const size = new Int32Array(buffer, 0, 1);
+        const calls = [];
+        const worker = new Worker(process.argv.at(-1), { workerData: { input: {}, buffer }, execArgv: [] });
+        worker.on("error", (error) => { console.error(error); process.exit(1); });
+        worker.on("message", (message) => {
+          if ("result" in message) {
+            console.log(JSON.stringify({ calls, result: JSON.parse(message.result) }));
+            void worker.terminate();
+            return;
+          }
+          calls.push([message.op, JSON.parse(message.args)]);
+          const written = Buffer.from(buffer, 4).write('{"id":"card-1","replaced":false}');
+          Atomics.store(size, 0, written);
+          Atomics.notify(size, 0);
+        });
+    "#;
+    let run = Command::new("node")
+        .args(["--input-type=module", "--eval", host])
+        .arg(&worker)
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let seen: serde_json::Value = serde_json::from_slice(&run.stdout).unwrap();
+    assert_eq!(
+        seen["calls"],
+        serde_json::json!([["feed-post", {"key": "daily", "title": "Today"}]])
+    );
+    assert_eq!(seen["result"]["data"]["id"], "card-1");
 }
 
 #[cfg(unix)]

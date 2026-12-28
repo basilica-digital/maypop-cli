@@ -28,7 +28,7 @@ pub(super) fn resolve_initial_app(
     );
     app.link_access.get_or_insert_with(|| {
         if app.visibility.as_deref() == Some("public") {
-            "view".into()
+            "use".into()
         } else {
             "request".into()
         }
@@ -93,12 +93,13 @@ pub(crate) async fn init(
             "name": &app_name,
             "description": initial_app.description.as_deref(),
             "visibility": &app_visibility,
+            "linkAccess": initial_app.link_access.as_deref(),
         }),
     )?
     .send()
     .await
     .context("could not create the Maypop app")?;
-    let created = successful_json::<CreateAppResponse>(response).await?;
+    let created = successful_json_for::<CreateAppResponse>(reqwest::Method::POST, response).await?;
     let remote = app_repo_remote(api_url, &created.app_id)?;
     configure_repository(&repository, api_url, &created.app_id, &remote).with_context(|| {
         format!(
@@ -230,7 +231,7 @@ pub(crate) async fn publish(
         .send()
         .await
         .context("could not apply the content rating before publishing")?;
-        rating_write_result(response).await?;
+        rating_write_result(reqwest::Method::PUT, response).await?;
     }
     let published = publish_version(
         &http, &api_url, &app_id, &head, &bundle_id, changelog, functions,
@@ -357,7 +358,7 @@ pub(crate) async fn info(
         .send()
         .await
         .context("could not load the Maypop app")?;
-    let app = successful_json::<AppInfo>(response).await?;
+    let app = successful_json_for::<AppInfo>(reqwest::Method::GET, response).await?;
     print_app_info(&app, &connection.api_url);
     Ok(())
 }
@@ -389,6 +390,9 @@ pub(crate) async fn apply(
     }
     if let Some(remix_only) = config.remix_only {
         fields.insert("remixOnly".into(), remix_only.into());
+    }
+    if let Some(orientation) = config.orientation {
+        fields.insert("orientation".into(), orientation.into());
     }
     if let Some(rating) = config.content_rating {
         fields.insert("contentRating".into(), serde_json::to_value(rating)?);
@@ -435,9 +439,9 @@ pub(crate) async fn apply(
     .await
     .context("could not update the Maypop app")?;
     let app = if writes_rating {
-        rating_write_result(response).await?
+        rating_write_result(reqwest::Method::PUT, response).await?
     } else {
-        successful_json::<AppInfo>(response).await?
+        successful_json_for::<AppInfo>(reqwest::Method::PUT, response).await?
     };
     if let Some(warning) = super::shelf_thumbnail_warning(app.thumbnail_shelf.as_deref()) {
         eprintln!("Warning: {warning}");
@@ -458,7 +462,7 @@ pub(crate) async fn status(
         println!("Profile: {profile}");
     }
     println!("API: {api_url}");
-    let plain = Client::new();
+    let plain = crate::http::client();
     match plain.get(format!("{api_url}/health")).send().await {
         Ok(response) if response.status().is_success() => println!("Backend: reachable"),
         Ok(response) => println!("Backend: unhealthy ({})", response.status()),
@@ -480,13 +484,16 @@ pub(crate) async fn status(
             println!("Username: @{}", user.username);
             println!("Email: {}", user.email);
         }
-        Err(_) => println!("Authenticated: no (token expired or revoked)"),
+        Err(error) => println!("Authenticated: no ({error})"),
     }
     Ok(())
 }
 
-async fn rating_write_result(response: reqwest::Response) -> Result<AppInfo> {
-    let app = successful_json::<AppInfo>(response).await?;
+async fn rating_write_result(
+    method: reqwest::Method,
+    response: reqwest::Response,
+) -> Result<AppInfo> {
+    let app = successful_json_for::<AppInfo>(method, response).await?;
     match app.content_rating.as_deref() {
         None => eprintln!(
             "Warning: content rating is not supported by this server yet; apply or publish again once it is supported."
@@ -561,7 +568,7 @@ async fn publish_version(
             .send()
             .await
             .context("could not stage server functions")?;
-        let staged = successful_json::<StagedRelease>(response)
+        let staged = successful_json_for::<StagedRelease>(reqwest::Method::PUT, response)
             .await
             .context("could not validate staged functions")?;
         match (&staged, bundle.as_object().map(|entries| entries.len())) {
@@ -579,7 +586,7 @@ async fn publish_version(
     .send()
     .await
     .context("could not publish the Maypop app")?;
-    successful_json(response).await
+    successful_json_for(reqwest::Method::POST, response).await
 }
 
 #[cfg(test)]
@@ -639,7 +646,7 @@ mod tests {
                 assert_eq!(payload.get("functions"), summary.as_ref());
             });
             publish_version(
-                &Client::new(),
+                &crate::http::client(),
                 &url,
                 "app",
                 "head",

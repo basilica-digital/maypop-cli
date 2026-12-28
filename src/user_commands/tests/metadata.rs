@@ -9,6 +9,7 @@ fn init_uses_configured_app_metadata() {
         link_access: Some("use".into()),
         allow_remixing: Some(false),
         remix_only: None,
+        orientation: None,
         content_rating: Some(project::ContentRating::Mature),
         tags: Some(vec!["design".into()]),
         languages: None,
@@ -37,6 +38,7 @@ fn init_flags_override_configured_creation_metadata() {
         link_access: Some("view".into()),
         allow_remixing: Some(false),
         remix_only: None,
+        orientation: None,
         content_rating: None,
         tags: Some(vec!["design".into()]),
         languages: None,
@@ -73,6 +75,20 @@ fn init_defaults_metadata_without_configuration_or_flags() {
     assert_eq!(resolved.allow_remixing, Some(true));
     assert_eq!(resolved.tags, Some(Vec::new()));
     assert_eq!(resolved.thumbnail, None);
+}
+
+#[test]
+fn init_as_public_lets_signed_in_visitors_save_by_default() {
+    let resolved = resolve_initial_app(
+        Path::new("/tmp/directory-name"),
+        None,
+        None,
+        None,
+        Some("public"),
+    )
+    .unwrap();
+
+    assert_eq!(resolved.link_access.as_deref(), Some("use"));
 }
 
 #[test]

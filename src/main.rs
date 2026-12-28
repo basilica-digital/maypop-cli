@@ -20,7 +20,6 @@ use anyhow::Result;
 use anyhow::bail;
 use clap::{CommandFactory, FromArgMatches, parser::ValueSource};
 use commands::*;
-use reqwest::Client;
 #[cfg(feature = "admin")]
 use reqwest::header;
 #[cfg(feature = "admin")]
@@ -61,7 +60,7 @@ async fn run() -> Result<()> {
             device_name,
         } => {
             let api_url = credentials::api_url_for(&profile_name, url.as_deref())?;
-            let client = Client::new();
+            let client = crate::http::client();
             let device_name = device_name.unwrap_or_else(auth::default_device_name);
             let credentials =
                 auth::authenticate(&client, &api_url, &device_name, no_browser).await?;

@@ -96,7 +96,9 @@ pub(crate) fn client(token: Option<&str>) -> Result<Client> {
             header::HeaderValue::from_str(&format!("Bearer {token}"))?,
         );
     }
-    Ok(Client::builder().default_headers(headers).build()?)
+    Ok(crate::http::client_builder()
+        .default_headers(headers)
+        .build()?)
 }
 
 /// Return an explicit or saved credential, with an actionable error when absent.
@@ -122,7 +124,7 @@ async fn current_user(client: &Client, api_url: &str) -> Result<CredentialUser> 
         .send()
         .await
         .context("could not reach Maypop")?;
-    successful_json(response).await
+    successful_json_for(reqwest::Method::GET, response).await
 }
 
 /// App id and API URL from the checkout `maypop init` configured, when this
@@ -173,6 +175,22 @@ pub(crate) async fn successful_json<T: for<'de> Deserialize<'de>>(
     }
     let body = response.text().await.unwrap_or_default();
     Err(http_request::failure(status, &body))
+}
+
+pub(crate) async fn successful_json_for<T: for<'de> Deserialize<'de>>(
+    method: reqwest::Method,
+    response: reqwest::Response,
+) -> Result<T> {
+    let status = response.status();
+    if status.is_success() {
+        return response
+            .json()
+            .await
+            .context("Maypop returned invalid JSON");
+    }
+    let url = response.url().clone();
+    let body = response.text().await.unwrap_or_default();
+    Err(http_request::failure_for(&method, &url, status, &body))
 }
 
 fn parse_app_id(value: &str) -> Result<uuid::Uuid> {

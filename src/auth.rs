@@ -26,7 +26,6 @@ struct StartRequest<'a> {
 struct StartResponse {
     device_code: String,
     user_code: String,
-    verification_uri: String,
     verification_uri_complete: String,
     expires_in: u64,
     interval: u64,
@@ -71,7 +70,7 @@ pub(crate) async fn authenticate(
     let start = successful_json::<StartResponse>(response).await?;
 
     println!("Authorize this device in Maypop:");
-    println!("  {}", start.verification_uri);
+    println!("  {}", start.verification_uri_complete);
     println!("  Code: {}", start.user_code);
     if !no_browser {
         match open_browser(&start.verification_uri_complete) {
@@ -253,7 +252,7 @@ mod tests {
             ],
         );
 
-        let Err(error) = authenticate(&Client::new(), &api_url, "test", true).await else {
+        let Err(error) = authenticate(&crate::http::client(), &api_url, "test", true).await else {
             panic!("a plan refusal ends authentication");
         };
         assert_eq!(

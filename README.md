@@ -1,5 +1,7 @@
 # Maypop CLI
 
+[Maypop](https://maypop.ai/) · [Documentation](https://maypop.ai/docs/) · [Explore apps](https://maypop.ai/explore)
+
 Rust command-line client for building and publishing Maypop apps with Git.
 
 > This repository is a source-available copy for installing and reading. It
@@ -366,7 +368,7 @@ digits, underscores or hyphens. Source and schema paths start at the repository 
 ```toml
 [functions.score]
 source = "functions/score.ts"
-access = "member"
+access = "signed_in"
 elevated = false
 input_schema = { type = "object", required = ["points"] }
 ```
@@ -379,7 +381,9 @@ Run `maypop dev` to build functions and start the project's dev script.
 After edits, run `maypop functions build` to refresh the sandbox, then
 `maypop functions invoke score --local --port 5173 --input '{"points":3}'`.
 Omit `--local` and `--port` to invoke the live function. Access defaults to
-`none`. Functions enforce the caller's KV policy by default (`elevated = false`);
+`none`. Use `signed_in` to accept members and signed-in visitors of a public app;
+`member` refuses those visitors. Functions enforce the caller's KV policy by
+default (`elevated = false`);
 set `elevated = true` to bypass the KV policy (deploying, staging, or publishing
 an elevated function requires app admin access).
 

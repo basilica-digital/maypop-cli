@@ -5,6 +5,26 @@ All notable changes to the Maypop CLI are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project uses [Semantic Versioning](https://semver.org/).
 
+## 0.9.0 - 2026-12-28
+
+### Added
+
+- `maypop app apply` now sends `orientation` from `maypop.toml`: `portrait`, `landscape` or `both`.
+- `maypop.toml` accepts `access = "signed_in"` for server functions that any signed-in visitor may call.
+
+### Changed
+
+- The package homepage and README link to the Maypop site and documentation.
+- `maypop init` now starts public apps at `link_access = "use"` and creates the app with the `link_access` set in `maypop.toml`.
+- A storage-full refusal now points at Settings → Usage.
+
+### Fixed
+
+- `maypop auth --no-browser` now prints a link that includes the code, so the approval page opens the request.
+- When two profiles use the same server, the CLI now uses the newest sign-in instead of the first name in the alphabet.
+- Publishing a static app now skips top-level `functions/` and project metadata files instead of uploading them as client assets, and includes the HTTP method and route path on non-JSON API errors.
+- `maypop status` now says why the server refused a sign-in, for example a missing Pro plan or new terms to accept, instead of always `token expired or revoked`.
+
 ## 0.8.1 - 2026-12-22
 
 ### Fixed

@@ -4,7 +4,10 @@ use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 
-use crate::{app_session::Session, user_commands::successful_json};
+use crate::{
+    app_session::Session,
+    user_commands::{successful_json, successful_json_for},
+};
 
 #[derive(clap::Subcommand)]
 pub(crate) enum Command {
@@ -454,7 +457,7 @@ pub(crate) async fn invoke_local(command: Command) -> Result<()> {
     };
     validate_name(&name)?;
     let base = format!("http://localhost:{port}");
-    let client = reqwest::Client::builder()
+    let client = crate::http::client_builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .build()?;
@@ -476,7 +479,8 @@ pub(crate) async fn invoke_local(command: Command) -> Result<()> {
 }
 
 async fn deploy(http: &reqwest::Client, api: &str, id: &str, bundle: Value) -> Result<Value> {
-    successful_json(
+    successful_json_for(
+        reqwest::Method::PUT,
         http.put(format!("{}/apps/{id}/functions", api.trim_end_matches('/')))
             .json(&bundle)
             .send()

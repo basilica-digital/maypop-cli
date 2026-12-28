@@ -1,4 +1,5 @@
 //! Product declarations shared by the CLI and the publishing API.
+#![warn(unreachable_pub)]
 
 pub mod discovery;
 

@@ -193,19 +193,24 @@ fn select_credentials(
             return Ok(Some(credentials.clone()));
         }
     }
-    Ok(store
+    Ok(newest_first(store, api_url).into_iter().next())
+}
+
+fn newest_first(store: &CredentialStore, api_url: &str) -> Vec<Credentials> {
+    let mut matching: Vec<_> = store
         .profiles
         .values()
-        .find(|credentials| api_urls_match(&credentials.api_url, api_url))
-        .cloned())
+        .filter(|credentials| api_urls_match(&credentials.api_url, api_url))
+        .cloned()
+        .collect();
+    matching.sort_by(|a, b| b.expires_at.cmp(&a.expires_at));
+    matching
 }
 
 pub(crate) fn all_for(api_url: &str) -> Result<Vec<Credentials>> {
     Ok(load_store(&path()?)?
-        .into_iter()
-        .flat_map(|store| store.profiles.into_values())
-        .filter(|credentials| api_urls_match(&credentials.api_url, api_url))
-        .collect())
+        .map(|store| newest_first(&store, api_url))
+        .unwrap_or_default())
 }
 
 pub(crate) fn save(profile: &str, credentials: Credentials) -> Result<PathBuf> {
@@ -419,6 +424,31 @@ mod tests {
         for invalid in ["", "two words", "../prod", "dev.example"] {
             assert!(validate_profile_name(invalid).is_err());
         }
+    }
+
+    // INTENT(an_ended_login_does_not_hide_a_newer_one): The first profile name in the alphabet won,
+    // so an ended `dev` login hid a valid `dev-basilica` login for the same server.
+    #[test]
+    fn an_ended_login_does_not_hide_a_newer_one() {
+        let dev = "https://api.dev.maypop.ai";
+        let mut ended = example_credentials(dev, "ended");
+        ended.expires_at = "2026-12-20T17:05:22.969418897+00:00".into();
+        let mut newer = example_credentials(dev, "newer");
+        newer.expires_at = "2027-01-12T21:34:02.054847905+00:00".into();
+        let store = CredentialStore {
+            version: 1,
+            default_profile: "prod".into(),
+            profiles: BTreeMap::from([
+                ("dev".into(), ended),
+                ("dev-basilica".into(), newer),
+                (
+                    "prod".into(),
+                    example_credentials(DEFAULT_API_URL, "prod-user"),
+                ),
+            ]),
+        };
+        let selected = select_credentials(&store, dev, None).unwrap().unwrap();
+        assert_eq!(selected.user.username, "newer");
     }
 
     #[test]

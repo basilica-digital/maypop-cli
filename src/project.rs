@@ -105,6 +105,7 @@ pub(crate) struct AppConfig {
     pub(crate) link_access: Option<String>,
     pub(crate) allow_remixing: Option<bool>,
     pub(crate) remix_only: Option<bool>,
+    pub(crate) orientation: Option<String>,
     pub(crate) content_rating: Option<ContentRating>,
     pub(crate) tags: Option<Vec<String>>,
     pub(crate) thumbnail: Option<PathBuf>,

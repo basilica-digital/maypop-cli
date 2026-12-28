@@ -7,7 +7,7 @@
     "title": {"type": "string", "minLength": 1, "maxLength": 80},
     "description": {"type": "string", "maxLength": 1024},
     "input_schema": {"type": "object"},
-    "access": {"enum": ["any", "member", "admin", "owner", "none"]},
+    "access": {"enum": ["any", "signed_in", "member", "admin", "owner", "none"]},
     "roles": {"type": "array", "items": {"enum": ["reader", "writer", "editor", "admin"]}},
     "notify": {"type": "boolean"},
     "feed": {"type": "boolean"},

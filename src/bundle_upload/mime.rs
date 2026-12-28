@@ -57,8 +57,6 @@ mod tests {
         sync::{Arc, Mutex},
     };
 
-    use reqwest::Client;
-
     use super::*;
 
     fn read_http_request(stream: &mut std::net::TcpStream) -> (String, Vec<u8>) {
@@ -169,7 +167,7 @@ mod tests {
             write_http_response(&mut confirm_stream, "200 OK", "{}");
         });
 
-        let client = Client::new();
+        let client = crate::http::client();
         let cid = super::super::upload_image(&client, &base_url, &file_path)
             .await
             .unwrap();

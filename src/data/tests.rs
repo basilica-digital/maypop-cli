@@ -19,7 +19,7 @@ fn session(api_url: &str) -> Session {
     Session {
         app_id: APP.parse().unwrap(),
         api_url: api_url.into(),
-        http: Client::builder()
+        http: crate::http::client_builder()
             .timeout(Duration::from_secs(5))
             .build()
             .unwrap(),

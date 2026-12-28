@@ -100,7 +100,7 @@ pub(super) fn drive_missing(name: &str) -> String {
 
 /// Download with a fresh client so the saved credential is not sent to object storage.
 pub(super) async fn download_drive_bytes(url: &str) -> Result<Vec<u8>> {
-    let response = Client::new()
+    let response = crate::http::client()
         .get(url)
         .send()
         .await

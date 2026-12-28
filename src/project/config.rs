@@ -117,6 +117,9 @@ fn app_table(app: &AppConfig) -> Table {
     if let Some(remix_only) = app.remix_only {
         table["remix_only"] = value(remix_only);
     }
+    if let Some(orientation) = &app.orientation {
+        table["orientation"] = value(orientation);
+    }
     if let Some(rating) = app.content_rating {
         table["content_rating"] = value(rating.as_str());
     }
@@ -179,6 +182,13 @@ pub(super) fn parse_app_config(document: &DocumentMut) -> Result<Option<AppConfi
     {
         bail!("maypop.toml app.link_access must be request, view, or use");
     }
+    let orientation = string("orientation")?;
+    if orientation
+        .as_deref()
+        .is_some_and(|value| !matches!(value, "portrait" | "landscape" | "both"))
+    {
+        bail!("maypop.toml app.orientation must be portrait, landscape, or both");
+    }
     let list = |field: &str| {
         app.get(field)
             .map(|item| {
@@ -222,6 +232,7 @@ pub(super) fn parse_app_config(document: &DocumentMut) -> Result<Option<AppConfi
         link_access,
         allow_remixing,
         remix_only,
+        orientation,
         content_rating: string("content_rating")?
             .as_deref()
             .map(ContentRating::parse)

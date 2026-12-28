@@ -20,7 +20,9 @@ pub(super) async fn run_admin(
         );
     }
 
-    let client = Client::builder().default_headers(headers).build()?;
+    let client = crate::http::client_builder()
+        .default_headers(headers)
+        .build()?;
 
     match command {
         Commands::Health => {

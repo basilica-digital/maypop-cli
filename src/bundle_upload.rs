@@ -3,13 +3,15 @@
 use std::{collections::HashMap, ffi::OsStr, fs::File, io::Read, path::Path};
 
 use anyhow::{Context, Result, bail};
-use reqwest::Client;
+use reqwest::{Client, Method};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::{http, user_commands::successful_json};
+use crate::{http, user_commands::successful_json_for};
 
+mod filter;
 mod mime;
+use filter::is_local_only_name;
 
 #[cfg(unix)]
 mod unix;
@@ -228,7 +230,7 @@ async fn upload_collected(
     .send()
     .await
     .context("could not prepare the Maypop bundle upload")?;
-    let presigned: PresignResponse = successful_json(response).await?;
+    let presigned: PresignResponse = successful_json_for(Method::POST, response).await?;
     if presigned.files.len() > MAX_BUNDLE_FILES {
         bail!(
             "Maypop requested {} build files, exceeding maximum of {MAX_BUNDLE_FILES}",
@@ -255,7 +257,7 @@ async fn upload_collected(
     .send()
     .await
     .context("could not confirm the Maypop bundle")?;
-    successful_empty(response).await?;
+    successful_empty(Method::POST, response).await?;
     Ok(presigned.bundle_id)
 }
 
@@ -284,7 +286,7 @@ pub(crate) async fn upload_confirmed_file(
         .send()
         .await
         .with_context(|| format!("could not prepare the {label} upload"))?;
-    let presigned: PresignedUpload = successful_json(response).await?;
+    let presigned: PresignedUpload = successful_json_for(Method::POST, response).await?;
     upload_to_policy(&presigned.url, &presigned.fields, path, label).await?;
     let response = http::empty(client.post(format!(
         "{}/uploads/{}/confirm",
@@ -294,17 +296,8 @@ pub(crate) async fn upload_confirmed_file(
     .send()
     .await
     .with_context(|| format!("could not confirm the {label} upload"))?;
-    successful_empty(response).await?;
+    successful_empty(Method::POST, response).await?;
     Ok(presigned.cid)
-}
-
-fn is_local_only_name(name: &OsStr) -> bool {
-    name == ".git"
-        || name == ".maypop"
-        || name == "node_modules"
-        || name == "maypop.toml"
-        || name == ".env"
-        || name.to_string_lossy().starts_with(".env.")
 }
 
 fn validate_segment(name: &OsStr, root: &Path) -> Result<String> {
@@ -454,7 +447,7 @@ async fn upload_bytes_to_policy(
         .mime_str(mime)?;
     // GCS rejects chunked POST policy uploads with 411. HTTP/1.1 preserves
     // reqwest's computed Content-Length for this fully buffered form.
-    let response = Client::builder()
+    let response = crate::http::client_builder()
         .http1_only()
         .build()?
         .post(url)
@@ -470,13 +463,14 @@ async fn upload_bytes_to_policy(
     Ok(())
 }
 
-async fn successful_empty(response: reqwest::Response) -> Result<()> {
+async fn successful_empty(method: Method, response: reqwest::Response) -> Result<()> {
     let status = response.status();
     if status.is_success() {
         return Ok(());
     }
+    let url = response.url().clone();
     let body = response.text().await.unwrap_or_default();
-    Err(http::failure(status, &body))
+    Err(http::failure_for(&method, &url, status, &body))
 }
 
 fn trim_url(url: &str) -> &str {
@@ -639,7 +633,7 @@ mod tests {
             write_http_response(&mut confirm_stream, "200 OK", "{}");
         });
 
-        let client = Client::new();
+        let client = crate::http::client();
         let bundle_id = upload_directory(
             &client,
             &base_url,
@@ -701,7 +695,7 @@ mod tests {
             write_http_response(&mut presign_stream, "200 OK", &presign_resp);
         });
 
-        let client = Client::new();
+        let client = crate::http::client();
         let err = upload_directory(
             &client,
             &base_url,
@@ -967,7 +961,7 @@ mod tests {
         std::io::Write::write_all(&mut file, b"<h1>evil</h1>").unwrap();
         drop(file);
 
-        let http = Client::new();
+        let http = crate::http::client();
         let err = upload_verified_bundle(
             &http,
             &base_url,
@@ -986,3 +980,6 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod presign_tests;

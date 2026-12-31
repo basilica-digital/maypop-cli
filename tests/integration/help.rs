@@ -2,13 +2,15 @@
 
 use std::process::Command;
 
+use super::common;
+
 // Regression: `--help` printed `[env: MAYPOP_TOKEN=<value>]`, leaking the token
 // into anything help output was pasted into.
 #[test]
 fn help_names_maypop_token_without_printing_its_value() {
     let secret = "help-output-secret-token";
     for args in [&["--help"][..], &["auth", "--help"][..]] {
-        let output = Command::new(env!("CARGO_BIN_EXE_maypop"))
+        let output = Command::new(common::maypop_bin())
             .args(args)
             .env("MAYPOP_TOKEN", secret)
             .output()

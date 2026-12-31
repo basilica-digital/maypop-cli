@@ -1,5 +1,7 @@
 use std::{fs, process::Command};
 
+use super::common;
+
 #[test]
 fn build_diagnoses_bad_manifests_before_compiling() {
     let dir = tempfile::tempdir().unwrap();
@@ -25,7 +27,7 @@ fn build_diagnoses_bad_manifests_before_compiling() {
             format!("[functions.score]\nsource='score.ts'\n{invalid}"),
         )
         .unwrap();
-        let out = Command::new(env!("CARGO_BIN_EXE_maypop"))
+        let out = Command::new(common::maypop_bin())
             .current_dir(dir.path())
             .args(["functions", "build"])
             .output()
@@ -40,7 +42,7 @@ fn build_diagnoses_bad_manifests_before_compiling() {
 
 #[test]
 fn shared_compiler_builds_a_guest_in_an_app_without_node_modules() {
-    let sdk = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../sdk");
+    let sdk = std::env::current_dir().unwrap().join("../sdk");
     if !sdk.join("node_modules/.bin/esbuild").is_file() {
         return;
     }
@@ -52,7 +54,7 @@ fn shared_compiler_builds_a_guest_in_an_app_without_node_modules() {
     )
     .unwrap();
     let run = || {
-        Command::new(env!("CARGO_BIN_EXE_maypop"))
+        Command::new(common::maypop_bin())
             .env("MAYPOP_FUNCTIONS_TOOLCHAIN_DIR", &sdk)
             .current_dir(root)
             .args(["functions", "build"])
@@ -85,7 +87,7 @@ fn shared_compiler_builds_a_guest_in_an_app_without_node_modules() {
 
 #[test]
 fn a_feed_function_built_offline_posts_through_the_feed_interface() {
-    let sdk = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../sdk");
+    let sdk = std::env::current_dir().unwrap().join("../sdk");
     let has_node = Command::new("node").arg("--version").output().is_ok();
     if !sdk.join("node_modules/.bin/esbuild").is_file() || !has_node {
         return;
@@ -103,7 +105,7 @@ fn a_feed_function_built_offline_posts_through_the_feed_interface() {
          export default () => accept(feed.post({ key: 'daily', title: 'Today' }));",
     )
     .unwrap();
-    let build = Command::new(env!("CARGO_BIN_EXE_maypop"))
+    let build = Command::new(common::maypop_bin())
         .env("MAYPOP_FUNCTIONS_TOOLCHAIN_DIR", &sdk)
         .current_dir(root)
         .args(["functions", "build"])
@@ -193,7 +195,7 @@ printf '{"inputs":{"score.ts":{}}}\n' > "$meta"
     )
     .unwrap();
     let run = || {
-        Command::new(env!("CARGO_BIN_EXE_maypop"))
+        Command::new(common::maypop_bin())
             .current_dir(root)
             .args(["functions", "build"])
             .env("MAYPOP_FUNCTIONS_TOOLCHAIN_DIR", root)
@@ -237,7 +239,7 @@ fn source_and_schema_symlinks_cannot_read_outside_the_repository() {
             format!("[functions.check]\n{fields}"),
         )
         .unwrap();
-        let out = Command::new(env!("CARGO_BIN_EXE_maypop"))
+        let out = Command::new(common::maypop_bin())
             .current_dir(root.path())
             .args(["functions", "bundle"])
             .output()
@@ -250,7 +252,7 @@ fn source_and_schema_symlinks_cannot_read_outside_the_repository() {
 #[cfg(unix)]
 #[test]
 fn transitive_imports_outside_the_repository_are_rejected() {
-    let sdk = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../sdk");
+    let sdk = std::env::current_dir().unwrap().join("../sdk");
     if !sdk.join("node_modules/.bin/esbuild").is_file() {
         return;
     }
@@ -275,7 +277,7 @@ fn transitive_imports_outside_the_repository_are_rejected() {
 
     let run = |source: &str| {
         fs::write(root.join("score.ts"), source).unwrap();
-        Command::new(env!("CARGO_BIN_EXE_maypop"))
+        Command::new(common::maypop_bin())
             .env("MAYPOP_FUNCTIONS_TOOLCHAIN_DIR", &sdk)
             .current_dir(&root)
             .args(["functions", "bundle"])
@@ -312,7 +314,7 @@ fn transitive_imports_outside_the_repository_are_rejected() {
 #[cfg(unix)]
 #[test]
 fn monorepo_hoisted_imports_are_allowed_locally_but_rejected_in_sandbox() {
-    let sdk = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../sdk");
+    let sdk = std::env::current_dir().unwrap().join("../sdk");
     if !sdk.join("node_modules/.bin/esbuild").is_file() {
         return;
     }
@@ -344,7 +346,7 @@ fn monorepo_hoisted_imports_are_allowed_locally_but_rejected_in_sandbox() {
     )
     .unwrap();
 
-    let local = Command::new(env!("CARGO_BIN_EXE_maypop"))
+    let local = Command::new(common::maypop_bin())
         .env("MAYPOP_FUNCTIONS_TOOLCHAIN_DIR", &sdk)
         .env_remove("MAYPOP_AGENT_SANDBOX_INNER")
         .current_dir(&app)
@@ -357,7 +359,7 @@ fn monorepo_hoisted_imports_are_allowed_locally_but_rejected_in_sandbox() {
         String::from_utf8_lossy(&local.stderr)
     );
 
-    let sandboxed = Command::new(env!("CARGO_BIN_EXE_maypop"))
+    let sandboxed = Command::new(common::maypop_bin())
         .env("MAYPOP_FUNCTIONS_TOOLCHAIN_DIR", &sdk)
         .env("MAYPOP_AGENT_SANDBOX_INNER", "1")
         .current_dir(&app)
@@ -408,7 +410,7 @@ printf '{{"inputs":{{"score.ts":{{}}}}}}\n' > "$meta"
     )
     .unwrap();
 
-    let pinned_missing = Command::new(env!("CARGO_BIN_EXE_maypop"))
+    let pinned_missing = Command::new(common::maypop_bin())
         .current_dir(root)
         .env("MAYPOP_FUNCTIONS_TOOLCHAIN_DIR", empty_toolchain.path())
         .env_remove("MAYPOP_AGENT_SANDBOX_INNER")
@@ -421,7 +423,7 @@ printf '{{"inputs":{{"score.ts":{{}}}}}}\n' > "$meta"
         "app-local esbuild must not run when toolchain is pinned"
     );
 
-    let sandbox_inner = Command::new(env!("CARGO_BIN_EXE_maypop"))
+    let sandbox_inner = Command::new(common::maypop_bin())
         .current_dir(root)
         .env_remove("MAYPOP_FUNCTIONS_TOOLCHAIN_DIR")
         .env("MAYPOP_AGENT_SANDBOX_INNER", "1")
@@ -436,7 +438,7 @@ printf '{{"inputs":{{"score.ts":{{}}}}}}\n' > "$meta"
     {
         assert!(!sandbox_inner.status.success());
 
-        let local_dev = Command::new(env!("CARGO_BIN_EXE_maypop"))
+        let local_dev = Command::new(common::maypop_bin())
             .current_dir(root)
             .env_remove("MAYPOP_FUNCTIONS_TOOLCHAIN_DIR")
             .env_remove("MAYPOP_AGENT_SANDBOX_INNER")

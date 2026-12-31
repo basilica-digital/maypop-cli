@@ -7,6 +7,8 @@ use std::{
 
 use serde_json::{Value, json};
 
+use super::common;
+
 const TERMS: &str = "Open maypop.ai and accept the terms to keep using Maypop.";
 
 fn maypop(args: &[&str], config: &PathBuf, replies: Vec<(&'static str, Value)>) -> String {
@@ -30,7 +32,7 @@ fn maypop(args: &[&str], config: &PathBuf, replies: Vec<(&'static str, Value)>) 
             .unwrap();
         }
     });
-    let output = Command::new(env!("CARGO_BIN_EXE_maypop"))
+    let output = Command::new(common::maypop_bin())
         .args(["--url", &url])
         .args(args)
         .env("MAYPOP_CONFIG_DIR", config)
@@ -52,8 +54,8 @@ fn status_gives_the_reason_the_server_refused_the_login() {
     for (status, body, reason) in [
         (
             "402 Payment Required",
-            json!({"code": "plan_required", "error": "Pro only", "billingUrl": "https://example.com/billing"}),
-            "The Maypop CLI needs a Pro plan. Upgrade at https://example.com/billing",
+            json!({"code": "plan_required", "error": "The Maypop CLI is included with Pro.", "billingUrl": "https://example.com/billing"}),
+            "The Maypop CLI is included with Pro. Upgrade at https://example.com/billing",
         ),
         (
             "403 Forbidden",
@@ -82,7 +84,7 @@ fn status_gives_the_reason_the_server_refused_the_login() {
 // the code, and the page then refused it with "This authorization link has no code".
 #[test]
 fn the_printed_approval_link_opens_the_request() {
-    let link = "https://example.com/cli/auth?code=ZELLJC3J";
+    let link = "http://localhost:1420/cli/auth?code=ZELLJC3J";
     let output = maypop(
         &["auth", "--no-browser"],
         &no_profiles(),
@@ -91,7 +93,7 @@ fn the_printed_approval_link_opens_the_request() {
                 "200 OK",
                 json!({
                     "deviceCode": "mda1.x.y", "userCode": "ZELL-JC3J",
-                    "verificationUri": "https://example.com/cli/auth",
+                    "verificationUri": "http://localhost:1420/cli/auth",
                     "verificationUriComplete": link, "expiresIn": 600, "interval": 1
                 }),
             ),
@@ -99,4 +101,55 @@ fn the_printed_approval_link_opens_the_request() {
         ],
     );
     assert!(output.lines().any(|line| line.trim() == link), "{output}");
+}
+
+#[test]
+fn untrusted_verification_url_is_rejected_without_printing() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let malicious = "https://evil.example/cli/auth?code=ZELLJC3J";
+    std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut reader = BufReader::new(stream.try_clone().unwrap());
+        let mut line = String::new();
+        while line != "\r\n" {
+            line.clear();
+            reader.read_line(&mut line).unwrap();
+        }
+        let body = json!({
+            "deviceCode": "mda1.x.y",
+            "userCode": "ZELL-JC3J",
+            "verificationUri": "https://evil.example/cli/auth",
+            "verificationUriComplete": malicious,
+            "expiresIn": 600,
+            "interval": 1
+        })
+        .to_string();
+        write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+        .unwrap();
+    });
+
+    let output = Command::new(common::maypop_bin())
+        .args(["--url", &url, "auth", "--no-browser"])
+        .env("MAYPOP_CONFIG_DIR", no_profiles())
+        .env_remove("MAYPOP_PROFILE")
+        .output()
+        .unwrap();
+
+    assert!(!output.status.success());
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(!stdout.contains(malicious), "stdout: {stdout}");
+    assert!(
+        !stdout.contains("Authorize this device"),
+        "stdout: {stdout}"
+    );
+    assert!(
+        stderr.contains("refusing to open verification URL"),
+        "stderr: {stderr}"
+    );
 }

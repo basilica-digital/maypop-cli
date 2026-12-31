@@ -1,6 +1,6 @@
 [package]
 name = "maypop-cli"
-version = "0.9.0"
+version = "0.10.0"
 edition = "2021"
 description = "Build and publish Maypop apps from the command line."
 readme = "README.md"
@@ -22,7 +22,7 @@ allow_attributes = "deny"
 allow_attributes_without_reason = "deny"
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(tokio_unstable)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(tokio_unstable)', 'cfg(feature, values("ts"))'] }
 
 [dependencies]
 jsonschema = { version = "0.33", default-features = false }
@@ -31,6 +31,7 @@ toml = "1"
 tempfile = "3"
 anyhow = "1"
 base64 = "0.22"
+maypop-policy-manifest = { path = "policy-manifest" }
 maypop-product-manifest = { path = "product-manifest" }
 clap = { version = "4.4", features = ["derive", "env"] }
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "json", "multipart", "query"] }
@@ -40,6 +41,7 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 sha2 = "0.10"
 toml_edit = { version = "0.25", default-features = false, features = ["display", "parse"] }
+psl2 = { version = "0.1", default-features = false }
 url = "2"
 uuid = { version = "1", features = ["v4", "serde"] }
 mime_guess = "2.0"
@@ -55,4 +57,6 @@ windows-sys = { version = "0.61", features = [
     "Win32_Security",
     "Win32_Storage_FileSystem",
     "Win32_System_IO",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
 ] }

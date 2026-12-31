@@ -8,6 +8,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use crate::{
+    commands::AudioKind,
     credentials::TokenOverride,
     http as http_request,
     user_commands::{client, required_token, successful_json},
@@ -98,12 +99,56 @@ pub(crate) async fn generate_image(
     write_base64(output, &encoded, "image")
 }
 
+pub(crate) struct AudioOptions<'a> {
+    pub(crate) kind: AudioKind,
+    pub(crate) duration: Option<f64>,
+    pub(crate) looping: bool,
+    pub(crate) format: Option<&'a str>,
+}
+
+fn audio_request(prompt: &str, extension: &str, options: AudioOptions<'_>) -> Result<Value> {
+    let AudioOptions {
+        kind,
+        duration,
+        looping,
+        format,
+    } = options;
+    let format = format.unwrap_or(extension);
+    if format != extension {
+        bail!("audio format `{format}` does not match the .{extension} output path");
+    }
+    if kind == AudioKind::Music && format != "mp3" {
+        bail!("music output must end in .mp3");
+    }
+    if kind != AudioKind::Sfx && (duration.is_some() || looping) {
+        bail!("`--duration` and `--loop` need `--kind sfx`");
+    }
+    if duration.is_some_and(|seconds| !(0.5..=30.0).contains(&seconds)) {
+        bail!("sound effects must last 0.5 to 30 seconds");
+    }
+    if looping && format != "mp3" {
+        bail!("looping sound effects must end in .mp3");
+    }
+    let mut request = json!({
+        "prompt": prompt.trim(),
+        "kind": kind.as_str(),
+        "audio_config": { "format": format },
+    });
+    if let Some(seconds) = duration {
+        request["duration_seconds"] = Value::from(seconds);
+    }
+    if looping {
+        request["loop"] = Value::Bool(true);
+    }
+    Ok(request)
+}
+
 /// Generate audio and write its decoded MP3 or WAV bytes to disk.
 pub(crate) async fn generate_audio(
     account: Account<'_>,
     prompt: &str,
     output: &Path,
-    requested_format: Option<&str>,
+    options: AudioOptions<'_>,
     force: bool,
 ) -> Result<()> {
     validate_prompt(prompt)?;
@@ -111,22 +156,13 @@ pub(crate) async fn generate_audio(
     if !matches!(extension.as_str(), "mp3" | "wav") {
         bail!("audio output must end in .mp3 or .wav");
     }
-    let format = requested_format.unwrap_or(&extension);
-    if format != extension {
-        bail!("audio format `{format}` does not match the .{extension} output path");
-    }
+    let request = audio_request(prompt, &extension, options)?;
     prepare_output(output, &["mp3", "wav"], force)?;
     let http = account.client()?;
-    let response = http_request::json(
-        http.post(account.url("/ai/audio/generations")),
-        &json!({
-            "prompt": prompt.trim(),
-            "audio_config": { "format": format },
-        }),
-    )?
-    .send()
-    .await
-    .context("could not generate the audio")?;
+    let response = http_request::json(http.post(account.url("/ai/audio/generations")), &request)?
+        .send()
+        .await
+        .context("could not generate the audio")?;
     let generated = successful_json::<AudioResponse>(response).await?;
     write_base64(output, &generated.audio, "audio")
 }
@@ -254,6 +290,41 @@ mod tests {
         assert!(prepare_output(&directory.join("image.jpg"), &["png"], false).is_err());
 
         fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn sound_effect_flags_reach_the_request_and_are_refused_for_other_kinds() {
+        let request = |kind, duration, looping, extension: &str| {
+            audio_request(
+                " bell ",
+                extension,
+                AudioOptions {
+                    kind,
+                    duration,
+                    looping,
+                    format: None,
+                },
+            )
+        };
+        assert_eq!(
+            request(AudioKind::Sfx, Some(1.5), true, "mp3").unwrap(),
+            json!({"prompt": "bell", "kind": "sfx", "audio_config": {"format": "mp3"},
+                "duration_seconds": 1.5, "loop": true})
+        );
+        assert_eq!(
+            request(AudioKind::Speech, None, false, "wav").unwrap(),
+            json!({"prompt": "bell", "kind": "speech", "audio_config": {"format": "wav"}})
+        );
+        for (kind, duration, looping, extension) in [
+            (AudioKind::Speech, Some(2.0), false, "mp3"),
+            (AudioKind::Music, None, true, "mp3"),
+            (AudioKind::Music, None, false, "wav"),
+            (AudioKind::Sfx, Some(0.4), false, "mp3"),
+            (AudioKind::Sfx, Some(f64::NAN), false, "mp3"),
+            (AudioKind::Sfx, None, true, "wav"),
+        ] {
+            assert!(request(kind, duration, looping, extension).is_err());
+        }
     }
 
     #[test]

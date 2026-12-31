@@ -6,6 +6,8 @@ use std::{
     process::{Command, Stdio},
 };
 
+use super::common;
+
 const API: &str = "https://api.example.test";
 const APP_PATH: &str = "git/apps/11111111-1111-4111-8111-111111111111";
 
@@ -24,7 +26,7 @@ fn credential_get(
     path: &str,
 ) -> String {
     let cwd = temp_dir("maypop-credential-cwd");
-    let mut command = Command::new(env!("CARGO_BIN_EXE_maypop"));
+    let mut command = Command::new(common::maypop_bin());
     command
         .args(args)
         .args(["git-credential", "get"])

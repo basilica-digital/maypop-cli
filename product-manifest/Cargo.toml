@@ -13,4 +13,4 @@ allow_attributes = "deny"
 allow_attributes_without_reason = "deny"
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(tokio_unstable)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(tokio_unstable)', 'cfg(feature, values("ts"))'] }

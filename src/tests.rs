@@ -91,3 +91,69 @@ fn hidden_publish_flags_default_off_and_parse_when_set() {
         } if digest == "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
     ));
 }
+
+#[test]
+fn image_tiers_default_to_lite_and_keep_hidden_legacy_names() {
+    let tier = |flags: &[&str]| {
+        let args = [
+            "maypop", "ai", "image", "--prompt", "x", "--output", "x.png",
+        ];
+        match Cli::try_parse_from(args.iter().chain(flags))
+            .unwrap()
+            .command
+        {
+            Commands::Ai {
+                command: AiCommands::Image { tier, .. },
+            } => tier.as_str(),
+            _ => panic!("expected `ai image`"),
+        }
+    };
+    assert_eq!(tier(&[]), "lite");
+    for (name, sent) in [
+        ("lite", "lite"),
+        ("smart", "smart"),
+        ("pro", "pro"),
+        ("fast", "lite"),
+        ("quality", "pro"),
+    ] {
+        assert_eq!(tier(&["--tier", name]), sent);
+    }
+    let help = Cli::try_parse_from(["maypop", "ai", "image", "--help"])
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(
+        help.contains("[possible values: lite, smart, pro]"),
+        "{help}"
+    );
+}
+
+#[test]
+fn audio_kind_defaults_to_speech_and_accepts_type_as_an_alias() {
+    let audio = |flags: &[&str]| {
+        let args = [
+            "maypop", "ai", "audio", "--prompt", "x", "--output", "x.mp3",
+        ];
+        match Cli::try_parse_from(args.iter().chain(flags))
+            .unwrap()
+            .command
+        {
+            Commands::Ai {
+                command:
+                    AiCommands::Audio {
+                        kind,
+                        duration,
+                        looping,
+                        ..
+                    },
+            } => (kind.as_str(), duration, looping),
+            _ => panic!("expected `ai audio`"),
+        }
+    };
+    assert_eq!(audio(&[]), ("speech", None, false));
+    assert_eq!(audio(&["--kind", "music"]), ("music", None, false));
+    assert_eq!(
+        audio(&["--type", "sfx", "--duration", "1.5", "--loop"]),
+        ("sfx", Some(1.5), true)
+    );
+}

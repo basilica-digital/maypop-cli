@@ -122,6 +122,39 @@ export type NotifyUnsubscribeResult = {
   topic: string;
 };
 
+/** A button on a feed card. Pressing it runs one of your functions as the person who pressed. */
+export type FeedButton = {
+  /** Names the choice: 1-32 letters, digits and `_-`, unique on the card. */
+  id: string;
+  /** Required; at most 40 characters after trimming. */
+  label: string;
+  /** One of your app's live functions, with `signed_in` or `any` access and no roles. */
+  run: string;
+  /** What the function receives; at most 2 KiB of JSON. Leave it out to send `{}`. */
+  input?: Record<string, unknown>;
+  /** What the function receives instead when someone presses the choice they already made, to take it back. Same rules as `input`; needs a `tally`. */
+  undo?: Record<string, unknown>;
+  /**
+   * Where your function keeps one KV record per person: `<tally>/<userId>`, holding the chosen button's `id`.
+   * Home counts those records, up to 5,000. Buttons with the same `tally` are one choice; a card has at most 2 tallies.
+   */
+  tally?: string;
+};
+
+/** A labelled value, such as "Points" and `412`. */
+export type FeedStat = {
+  /** Required; at most 40 characters after trimming, on one line. */
+  label: string;
+  /**
+   * A number from -1e15 to 1e15, which Home writes the way the reader's language does, with at most 3 decimals.
+   * Or a text of at most 16 characters, such as `"3:42"`, which Home shows as you sent it.
+   */
+  value: number | string;
+};
+
+/** A piece of a feed card, chosen by its `type`. `stats` shows 1-4 values in large type. */
+export type FeedBlock = { type: "stats"; items: FeedStat[] };
+
 /** A card on Home. Posting is refused when a field breaks its limit or the card has any other field. */
 export type FeedCard = {
   /** Names the card: 1-128 letters, digits and `_-/.:`. Each key holds one live card; posting it again replaces that card. */
@@ -132,6 +165,10 @@ export type FeedCard = {
   body?: string;
   /** Where tapping the card opens your app: a path that starts with a single `/`. */
   path?: string;
+  /** Drawn in order between the body and the buttons; at most 6. */
+  blocks?: FeedBlock[];
+  /** At most 6. */
+  buttons?: FeedButton[];
 };
 
 export type FeedPostResult = {

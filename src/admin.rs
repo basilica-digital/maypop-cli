@@ -160,7 +160,10 @@ pub(super) async fn run_admin(
             if !res.status().is_success() {
                 let status = res.status();
                 let body = res.text().await.unwrap_or_default();
-                bail!("server returned status {status}\n{body}\n\nHint: run `maypop auth` first");
+                bail!(
+                    "{}\n\nHint: run `maypop auth` first",
+                    crate::http::failure(status, &body)
+                );
             }
             println!("Status: {}", res.status());
             println!("Created App ID: {}", app_id);
@@ -174,7 +177,10 @@ pub(super) async fn run_admin(
             if !res.status().is_success() {
                 let status = res.status();
                 let body = res.text().await.unwrap_or_default();
-                bail!("server returned status {status}\n{body}\n\nHint: run `maypop auth` first");
+                bail!(
+                    "{}\n\nHint: run `maypop auth` first",
+                    crate::http::failure(status, &body)
+                );
             }
             println!("Status: {}", res.status());
 

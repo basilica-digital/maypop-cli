@@ -8,7 +8,14 @@ pub(crate) fn client_builder() -> ClientBuilder {
     if rustls::crypto::CryptoProvider::get_default().is_none() {
         let _ = rustls::crypto::ring::default_provider().install_default();
     }
+    let mut headers = header::HeaderMap::new();
+    headers.insert(
+        "x-maypop-client-version",
+        header::HeaderValue::from_static(env!("CARGO_PKG_VERSION")),
+    );
     Client::builder()
+        .user_agent(concat!("maypop-cli/", env!("CARGO_PKG_VERSION")))
+        .default_headers(headers)
 }
 
 pub(crate) fn client() -> Client {
@@ -45,8 +52,15 @@ const SENTENCE_CODES: [&str; 7] = [
     "account_not_created",
 ];
 
-/// Describe a failed Maypop response. A plan refusal says what to buy and where.
-/// A storage or account refusal prints the server's sentence.
+/// Make a settings path absolute on the web origin the API host belongs to.
+pub(crate) fn settings_url(web: Option<&Url>, url: String) -> String {
+    web.filter(|_| url.starts_with('/') && !url.starts_with("//"))
+        .and_then(|origin| origin.join(&url).ok())
+        .map_or(url, |absolute| absolute.to_string())
+}
+
+/// Describe a failed Maypop response. A plan, limit, storage or account refusal
+/// prints the server's sentence, and where to upgrade when the server says.
 pub(crate) fn failure(status: StatusCode, body: &str) -> anyhow::Error {
     failure_with_target(None, status, body)
 }
@@ -59,39 +73,74 @@ pub(crate) fn failure_for(
     status: StatusCode,
     body: &str,
 ) -> anyhow::Error {
-    failure_with_target(Some((method.as_str(), url.path())), status, body)
+    failure_with_target(Some((method, url)), status, body)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ApiError {
+    code: Option<String>,
+    error: Option<String>,
+    billing_url: Option<String>,
 }
 
 fn failure_with_target(
-    target: Option<(&str, &str)>,
+    target: Option<(&Method, &Url)>,
     status: StatusCode,
     body: &str,
 ) -> anyhow::Error {
-    #[derive(Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    struct ApiError {
-        code: String,
-        error: Option<String>,
-        billing_url: Option<String>,
-    }
-    let fallback = || match target {
-        Some((method, path)) => anyhow!("Maypop returned {status} for {method} {path}: {body}"),
-        None => anyhow!("Maypop returned {status}: {body}"),
+    let route = target
+        .map(|(method, url)| format!(" for {method} {}", url.path()))
+        .unwrap_or_default();
+    let Ok(error) = serde_json::from_str::<ApiError>(body) else {
+        return match plain_text(body) {
+            Some(text) => anyhow!("Maypop returned {status}{route}: {text}"),
+            None => anyhow!("Maypop returned {status}{route}"),
+        };
     };
-    match serde_json::from_str::<ApiError>(body) {
-        Ok(error) if error.code == "plan_required" => {
+    let code = error.code.as_deref().unwrap_or_default();
+    if code == "unauthorized" {
+        return anyhow!("token expired or revoked");
+    }
+    let sentence = error
+        .error
+        .as_deref()
+        .map(str::trim)
+        .filter(|text| !text.is_empty());
+    let refused_by_plan = code == "plan_required"
+        || error.billing_url.is_some()
+        || status == StatusCode::PAYMENT_REQUIRED
+        || (status == StatusCode::TOO_MANY_REQUESTS && code != "rate_limited");
+    if refused_by_plan || SENTENCE_CODES.contains(&code) {
+        let sentence = sentence
+            .or((code == "plan_required").then_some("Your Maypop plan does not allow this."));
+        if let Some(sentence) = sentence {
+            let web = target.and_then(|(_, url)| web_origin(url));
             let upgrade = error
                 .billing_url
-                .map(|url| format!(" Upgrade at {url}"))
+                .map(|url| format!(" Upgrade at {}", settings_url(web.as_ref(), url)))
                 .unwrap_or_default();
-            anyhow!("The Maypop CLI needs a Pro plan.{upgrade}")
+            return anyhow!("{sentence}{upgrade}");
         }
-        Ok(error) if error.code == "unauthorized" => anyhow!("token expired or revoked"),
-        Ok(error) if SENTENCE_CODES.contains(&error.code.as_str()) => match error.error {
-            Some(text) if !text.is_empty() => anyhow!("{text}"),
-            _ => fallback(),
-        },
-        _ => fallback(),
+    }
+    let code = match code {
+        "" => String::new(),
+        code => format!(" ({code})"),
+    };
+    match sentence {
+        Some(sentence) => anyhow!("Maypop returned {status}{route}{code}: {sentence}"),
+        None => anyhow!("Maypop returned {status}{route}{code}"),
+    }
+}
+
+/// The readable part of an error body that is not a Maypop JSON error.
+fn plain_text(body: &str) -> Option<String> {
+    const MAX_CHARS: usize = 300;
+    let text = body.split_whitespace().collect::<Vec<_>>().join(" ");
+    match text.chars().next()? {
+        '<' => Some("the response was a web page, not a Maypop error".into()),
+        '{' | '[' | '"' => None,
+        _ => Some(text.chars().take(MAX_CHARS).collect()),
     }
 }
 
@@ -134,7 +183,7 @@ mod tests {
     }
 
     #[test]
-    fn failure_for_includes_method_and_route_path_without_query_or_credentials() {
+    fn failure_for_names_the_route_without_query_credentials_or_page_markup() {
         let url = Url::parse(
             "https://user:secret-pass@api.example.invalid/bundles/presign?token=top-secret&stage=true#frag",
         )
@@ -143,7 +192,7 @@ mod tests {
         let message = failure_for(&Method::POST, &url, StatusCode::FORBIDDEN, html).to_string();
         assert_eq!(
             message,
-            format!("Maypop returned 403 Forbidden for POST /bundles/presign: {html}")
+            "Maypop returned 403 Forbidden for POST /bundles/presign: the response was a web page, not a Maypop error"
         );
         for leaked in [
             "top-secret",
@@ -160,5 +209,63 @@ mod tests {
             failure_for(&Method::POST, &url, StatusCode::PAYMENT_REQUIRED, quota).to_string(),
             "Your storage is full."
         );
+    }
+
+    #[test]
+    fn refusals_read_as_text_and_never_as_json() {
+        let url = Url::parse("https://api.dev.maypop.ai/cli/apps").unwrap();
+        for (status, body, expected) in [
+            (
+                402,
+                r#"{"code":"plan_required","error":"Hiding the badge needs Explorer.","billingUrl":"/settings?tab=billing"}"#,
+                "Hiding the badge needs Explorer. Upgrade at https://dev.maypop.ai/settings?tab=billing",
+            ),
+            (
+                429,
+                r#"{"code":"a_future_limit","error":"You reached today's publish limit."}"#,
+                "You reached today's publish limit.",
+            ),
+            (
+                402,
+                r#"{"code":"plan_required","billingUrl":"https://maypop.ai/billing"}"#,
+                "Your Maypop plan does not allow this. Upgrade at https://maypop.ai/billing",
+            ),
+            (
+                409,
+                r#"{"code":"a_future_code","error":"This name is taken."}"#,
+                "Maypop returned 409 Conflict for POST /cli/apps (a_future_code): This name is taken.",
+            ),
+            (
+                500,
+                r#"{"code":"internal"}"#,
+                "Maypop returned 500 Internal Server Error for POST /cli/apps (internal)",
+            ),
+            (
+                400,
+                r#"{"detail":{"field":"name"}}"#,
+                "Maypop returned 400 Bad Request for POST /cli/apps",
+            ),
+            (
+                400,
+                r#"{"code":7,"error":["name"]}"#,
+                "Maypop returned 400 Bad Request for POST /cli/apps",
+            ),
+            (
+                502,
+                " \n",
+                "Maypop returned 502 Bad Gateway for POST /cli/apps",
+            ),
+            (
+                503,
+                "upstream connect error\n",
+                "Maypop returned 503 Service Unavailable for POST /cli/apps: upstream connect error",
+            ),
+        ] {
+            let status = StatusCode::from_u16(status).unwrap();
+            assert_eq!(
+                failure_for(&Method::POST, &url, status, body).to_string(),
+                expected
+            );
+        }
     }
 }

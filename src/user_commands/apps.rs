@@ -123,6 +123,7 @@ pub(crate) async fn publish(
     prebuilt_digest: Option<&str>,
 ) -> Result<()> {
     let repository = repository_root(std::env::current_dir()?)?;
+    crate::policy::require_valid(&repository)?;
     let app_id = required_app_id(&repository)?.to_string();
     let api_url = required_git_config(&repository, API_URL_KEY)?;
     project::create_config(&repository, None)?;

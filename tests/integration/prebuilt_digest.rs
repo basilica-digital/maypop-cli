@@ -14,6 +14,8 @@ use std::{
 
 use sha2::{Digest, Sha256};
 
+use super::common;
+
 fn canonical_bundle_digest(entries: &[(&str, &[u8])]) -> String {
     let mut sorted = entries.to_vec();
     sorted.sort_by_key(|(path, _)| *path);
@@ -148,7 +150,7 @@ fn prebuilt_digest_mismatch_fails_closed_without_running_build_or_uploading() {
 
     fs::write(repo.join("dist/index.html"), b"<h1>tampered</h1>\n").unwrap();
 
-    let output = Command::new(env!("CARGO_BIN_EXE_maypop"))
+    let output = Command::new(common::maypop_bin())
         .args([
             "--url",
             &api_url,

@@ -1,5 +1,7 @@
 use std::{fs, process::Command};
 
+use super::common;
+
 #[test]
 fn bundle_preserves_prebuilt_components_without_credentials() {
     let root = tempfile::tempdir().unwrap();
@@ -10,7 +12,7 @@ fn bundle_preserves_prebuilt_components_without_credentials() {
     .unwrap();
     let bytes = b"\0asm\x0d\0\x01\0";
     fs::write(root.path().join("check.wasm"), bytes).unwrap();
-    let result = Command::new(env!("CARGO_BIN_EXE_maypop"))
+    let result = Command::new(common::maypop_bin())
         .current_dir(root.path())
         .args(["functions", "bundle"])
         .env_remove("MAYPOP_TOKEN")
@@ -69,7 +71,7 @@ fn stats_and_throttled_invocations_preserve_personal_allowance() {
             }
         });
         let root = tempfile::tempdir().unwrap();
-        let result = Command::new(env!("CARGO_BIN_EXE_maypop"))
+        let result = Command::new(common::maypop_bin())
             .current_dir(root.path())
             .args([
                 "--url",
@@ -142,7 +144,7 @@ fn deploy_sends_title_non_elevated_default_and_the_input_schema_file_as_json() {
             }
         }
     });
-    let result = Command::new(env!("CARGO_BIN_EXE_maypop"))
+    let result = Command::new(common::maypop_bin())
         .current_dir(root.path())
         .args([
             "--url",
@@ -215,7 +217,7 @@ fn local_invoke_uses_only_the_loopback_session() {
             .unwrap();
         }
     });
-    let out = Command::new(env!("CARGO_BIN_EXE_maypop"))
+    let out = Command::new(common::maypop_bin())
         .args([
             "functions",
             "invoke",

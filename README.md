@@ -57,7 +57,7 @@ one-time device secret, receives a 90-day Maypop access token, and saves it in
 an owner-only profiles file. Active CLI credentials appear in account settings,
 where the user can revoke any device immediately.
 
-The default binary has eleven product commands:
+The default binary has twelve product commands:
 
 - `maypop auth` signs in through the browser.
 - `maypop init` creates an unpublished app, initializes the current directory
@@ -69,12 +69,15 @@ The default binary has eleven product commands:
   It also writes a `.maypop/.gitignore` that keeps `.maypop/local/`, where the Maypop
   SDK keeps its files for one machine, out of Git, leaving the repository's own
   `.gitignore` untouched; `.maypop/kv-policy.json` and `.maypop/publish/` stay committed.
-- `maypop publish` requires a clean worktree, builds the app, pushes a normal
+- `maypop publish` checks the access policies, requires a clean worktree, builds the app, pushes a normal
   Git pack of the current `HEAD` to whichever remote points at the app,
   uploads the adapter's static output directly to object storage, and promotes
   that artifact as the app's next immutable version. A remote still on the
   older per-user URL is moved to `{api}/git/apps/{appId}` first. The CLI does
   not push to the older remote.
+- `maypop policy check` validates `.maypop/kv-policy.json` and
+  `.maypop/drive-policy.json` offline, by the rules a publish applies
+  (`policy-manifest/`, which the backend compiles too).
 - `maypop migrate` moves that remote onto the app repository and pushes the
   current commit, without publishing a version.
 - `maypop info` shows the app connected to the current repository without
@@ -206,9 +209,9 @@ maypop ai image \
   --output Images/hero.png \
   --size 2048x1536
 
-maypop ai audio \
-  --prompt "A gentle 12-second marimba loop with soft room ambience" \
-  --output Audio/theme.mp3
+maypop ai audio --kind sfx --duration 2 \
+  --prompt "Warm two-note completion chime" \
+  --output Audio/done.mp3
 
 maypop ai video \
   --prompt "Slow dolly through a paper garden at sunrise, leaves moving in the breeze" \
@@ -218,9 +221,11 @@ maypop ai video \
   --generate-audio
 ```
 
-Image generation supports `--tier fast|quality` and a resolution preset or
-`WIDTHxHEIGHT` `--size`. Audio output must end in `.mp3` or `.wav`; its format
-defaults to that extension. Video generation supports `--model fast|quality`,
+Image generation supports `--tier lite|smart|pro` and a resolution preset or
+`WIDTHxHEIGHT` `--size`. `lite` is the default and suits most art; use `smart`
+for a key image and `pro` for a hero image or detailed text. Audio output must end in `.mp3` or `.wav`; its format
+defaults to that extension. `--kind` (or `--type`) is `speech` by default, `sfx` for a sound effect or
+`music` for a full `.mp3` track. Only `sfx` takes `--duration` (0.5–30 seconds) and `--loop` (`.mp3`). Video generation supports `--model fast|quality`,
 4–30 seconds, `480p` or `720p`, and the documented aspect-ratio choices. Fast
 video is limited to 15 seconds. Run each subcommand with `--help` for the exact
 options.

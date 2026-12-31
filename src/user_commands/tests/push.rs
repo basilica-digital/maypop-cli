@@ -1,3 +1,5 @@
+use std::{io::Write, time::Duration};
+
 use super::*;
 
 #[test]
@@ -377,13 +379,11 @@ fn isolated_publish_git_never_executes_repo_clean_filters_on_status_diff_or_push
 #[test]
 fn isolated_push_ignores_repo_http_proxy_and_ssl_verify_override() {
     use std::{
-        io::{Read, Write},
         net::TcpListener,
         sync::{
             Arc,
             atomic::{AtomicBool, Ordering},
         },
-        time::Duration,
     };
 
     let work = temp_git_repo();
@@ -519,4 +519,167 @@ fn isolated_push_ignores_repo_http_proxy_and_ssl_verify_override() {
     );
 
     std::fs::remove_dir_all(work).unwrap();
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Fault {
+    InfoRefs(u16),
+    ReceivePack(u16),
+    HangUp,
+}
+
+/// Smart HTTP Git server whose first push attempts hit `faults`, one each.
+struct FlakyGitServer {
+    url: String,
+    attempts: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl FlakyGitServer {
+    fn start(bare: &Path, faults: Vec<Fault>) -> Self {
+        use std::sync::atomic::Ordering;
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let attempts = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let seen = std::sync::Arc::clone(&attempts);
+        let bare = bare.to_path_buf();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let (is_info_refs, body) = read_git_request(&stream);
+                if is_info_refs {
+                    seen.fetch_add(1, Ordering::SeqCst);
+                }
+                let fault = faults.get(seen.load(Ordering::SeqCst) - 1);
+                let status = match (fault, is_info_refs) {
+                    (Some(Fault::HangUp), _) => continue,
+                    (Some(Fault::InfoRefs(status)), true)
+                    | (Some(Fault::ReceivePack(status)), false) => *status,
+                    _ => 200,
+                };
+                let (service, reply) = match (status, is_info_refs) {
+                    (200, true) => {
+                        let mut reply = b"001f# service=git-receive-pack\n0000".to_vec();
+                        reply.extend(receive_pack(&bare, &["--advertise-refs"], &[]));
+                        ("advertisement", reply)
+                    }
+                    (200, false) => ("result", receive_pack(&bare, &[], &body)),
+                    _ => ("result", Vec::new()),
+                };
+                let head = format!(
+                    "HTTP/1.1 {status} Stub\r\nContent-Type: application/x-git-receive-pack-{service}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    reply.len()
+                );
+                let _ = stream.write_all(head.as_bytes());
+                let _ = stream.write_all(&reply);
+            }
+        });
+        Self { url, attempts }
+    }
+
+    fn attempts(&self) -> usize {
+        self.attempts.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+fn read_git_request(stream: &std::net::TcpStream) -> (bool, Vec<u8>) {
+    use std::io::BufRead;
+
+    let mut reader = std::io::BufReader::new(stream);
+    let mut request_line = String::new();
+    reader.read_line(&mut request_line).unwrap();
+    let mut content_length = 0;
+    loop {
+        let mut header = String::new();
+        reader.read_line(&mut header).unwrap();
+        if header.trim().is_empty() {
+            break;
+        }
+        if let Some(value) = header.to_lowercase().strip_prefix("content-length:") {
+            content_length = value.trim().parse().unwrap();
+        }
+    }
+    let mut body = vec![0; content_length];
+    reader.read_exact(&mut body).unwrap();
+    (request_line.contains("/info/refs"), body)
+}
+
+fn receive_pack(bare: &Path, flags: &[&str], input: &[u8]) -> Vec<u8> {
+    let mut child = Command::new("git")
+        .args(["receive-pack", "--stateless-rpc"])
+        .args(flags)
+        .arg(bare)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(input).unwrap();
+    child.wait_with_output().unwrap().stdout
+}
+
+fn push_through(work: &Path, server: &FlakyGitServer) -> Result<()> {
+    let remote = format!("{}/git/apps/app_1", server.url);
+    run_git(work, &["remote", "add", MAYPOP_REMOTE, &remote]).unwrap();
+    push_head_to_app_with_retries(
+        work,
+        MAYPOP_REMOTE,
+        &server.url,
+        "token",
+        &[Duration::ZERO; 4],
+    )
+}
+
+#[test]
+fn push_retries_a_restarting_git_server() {
+    for fault in [Fault::InfoRefs(503), Fault::ReceivePack(503), Fault::HangUp] {
+        let work = temp_git_repo();
+        commit_file(&work, "README", "one");
+        let head = successful_git(&work, &["rev-parse", "HEAD"]).unwrap();
+        let bare = temp_bare_repo();
+        let server = FlakyGitServer::start(&bare, vec![fault]);
+
+        push_through(&work, &server).unwrap_or_else(|error| panic!("{fault:?}: {error:#}"));
+
+        assert_eq!(server.attempts(), 2, "{fault:?}");
+        assert_eq!(
+            successful_git(&bare, &["rev-parse", "refs/heads/main"]).unwrap(),
+            head,
+            "{fault:?}"
+        );
+        std::fs::remove_dir_all(work).unwrap();
+        std::fs::remove_dir_all(bare).unwrap();
+    }
+}
+
+#[test]
+fn push_does_not_retry_a_refusal() {
+    for fault in [Fault::InfoRefs(403), Fault::ReceivePack(403)] {
+        let work = temp_git_repo();
+        commit_file(&work, "README", "one");
+        let bare = temp_bare_repo();
+        let server = FlakyGitServer::start(&bare, vec![fault]);
+
+        let error = push_through(&work, &server).unwrap_err().to_string();
+
+        assert!(error.contains("403"), "{fault:?}: {error}");
+        assert_eq!(server.attempts(), 1, "{fault:?}");
+        std::fs::remove_dir_all(work).unwrap();
+        std::fs::remove_dir_all(bare).unwrap();
+    }
+
+    let bare = temp_bare_repo();
+    let first = temp_git_repo();
+    commit_file(&first, "README", "one");
+    run_git(&first, &["push", &file_url(&bare), "HEAD:refs/heads/main"]).unwrap();
+    let diverged = temp_git_repo();
+    commit_file(&diverged, "README", "two");
+    let server = FlakyGitServer::start(&bare, Vec::new());
+
+    let error = push_through(&diverged, &server).unwrap_err().to_string();
+
+    assert!(error.contains("[rejected]"), "{error}");
+    assert_eq!(server.attempts(), 1);
+    for directory in [first, diverged, bare] {
+        std::fs::remove_dir_all(directory).unwrap();
+    }
 }

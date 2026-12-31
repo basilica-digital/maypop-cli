@@ -7,6 +7,8 @@ use std::{
     time::Duration,
 };
 
+use super::common;
+
 fn answer(mut stream: TcpStream, body: &str) -> String {
     stream
         .set_read_timeout(Some(Duration::from_secs(5)))
@@ -54,7 +56,7 @@ fn init_does_not_widen_a_public_app_declared_view_only() {
             r#"{"appId":"11111111-1111-4111-8111-111111111111"}"#,
         )
     });
-    let output = Command::new(env!("CARGO_BIN_EXE_maypop"))
+    let output = Command::new(common::maypop_bin())
         .args(["--api-url", &api_url, "init"])
         .arg(&directory)
         .env("MAYPOP_TOKEN", "test-token")

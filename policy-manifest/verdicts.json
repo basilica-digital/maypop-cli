@@ -1,0 +1,476 @@
+[
+  {
+    "case": "preset shared_app_data",
+    "path": ".maypop/kv-policy.json",
+    "content": "{\"schemaVersion\": 1, \"mode\": \"shared_app_data\"}",
+    "error": null
+  },
+  {
+    "case": "preset owner_private",
+    "path": ".maypop/kv-policy.json",
+    "content": "{\"schemaVersion\": 1, \"mode\": \"owner_private\"}",
+    "error": null
+  },
+  {
+    "case": "preset everyone_reads_admins_write",
+    "path": ".maypop/kv-policy.json",
+    "content": "{\"schemaVersion\": 1, \"mode\": \"everyone_reads_admins_write\"}",
+    "error": null
+  },
+  {
+    "case": "preset advanced",
+    "path": ".maypop/kv-policy.json",
+    "content": "{\"schemaVersion\": 1, \"mode\": \"advanced\"}",
+    "error": null
+  },
+  {
+    "case": "preset shared_group_data",
+    "path": ".maypop/kv-policy.json",
+    "content": "{\"schemaVersion\": 1, \"mode\": \"shared_group_data\"}",
+    "error": null
+  },
+  {
+    "case": "preset group_read_admin_write",
+    "path": ".maypop/kv-policy.json",
+    "content": "{\"schemaVersion\": 1, \"mode\": \"group_read_admin_write\"}",
+    "error": null
+  },
+  {
+    "case": "preset governed",
+    "path": ".maypop/kv-policy.json",
+    "content": "{\"schemaVersion\": 1, \"mode\": \"governed\"}",
+    "error": null
+  },
+  {
+    "case": "no mode",
+    "path": ".maypop/kv-policy.json",
+    "content": "{\"schemaVersion\": 1}",
+    "error": null
+  },
+  {
+    "case": "rule for roles",
+    "path": ".maypop/kv-policy.json",
+    "content": "{\"schemaVersion\": 1, \"mode\": \"advanced\", \"rules\": [{\"roles\": [\"guest\", \"user\"], \"actions\": [\"read\", \"create\"], \"key\": \"notes/{memberId}/**\"}]}",
+    "error": null
+  },
+  {
+    "case": "rule for an entitlement",
+    "path": ".maypop/kv-policy.json",
+    "content": "{\"schemaVersion\": 1, \"mode\": \"advanced\", \"rules\": [{\"entitlement\": \"pro\", \"actions\": [\"read\", \"create\"], \"key\": \"notes/{memberId}/**\"}]}",
+    "error": null
+  },
+  {
+    "case": "rule for the author",
+    "path": ".maypop/kv-policy.json",
+    "content": "{\"schemaVersion\": 1, \"mode\": \"advanced\", \"rules\": [{\"roles\": [\"user\"], \"owner\": {\"source\": \"entryAuthor\"}, \"actions\": [\"read\", \"create\"], \"key\": \"notes/{memberId}/**\"}]}",
+    "error": null
+  },
+  {
+    "case": "version instead of schemaVersion",
+    "path": ".maypop/kv-policy.json",
+    "content": "{\"version\": 1}",
+    "error": ".maypop/kv-policy.json is not a valid KV policy: unknown field `version`, expected one of `schemaVersion`, `mode`, `rules` at line 1 column 10"
+  },
+  {
+    "case": "unknown field",
+    "path": ".maypop/kv-policy.json",
+    "content": "{\"schemaVersion\": 1, \"mode\": \"shared_app_data\", \"note\": \"x\"}",
+    "error": ".maypop/kv-policy.json is not a valid KV policy: unknown field `note`, expected one of `schemaVersion`, `mode`, `rules` at line 1 column 54"
+  },
+  {
+    "case": "missing schemaVersion",
+    "path": ".maypop/kv-policy.json",
+    "content": "{\"mode\": \"shared_app_data\"}",
+    "error": ".maypop/kv-policy.json is not a valid KV policy: missing field `schemaVersion` at line 1 column 27"
+  },
+  {
+    "case": "later schema version",
+    "path": ".maypop/kv-policy.json",
+    "content": "{\"schemaVersion\": 2, \"mode\": \"shared_app_data\"}",
+    "error": ".maypop/kv-policy.json is not a valid KV policy: unsupported KV policy schema version 2"
+  },
+  {
+    "case": "unknown mode",
+    "path": ".maypop/kv-policy.json",
+    "content": "{\"schemaVersion\": 1, \"mode\": \"public\"}",
+    "error": ".maypop/kv-policy.json is not a valid KV policy: unknown variant `public`, expected one of `shared_app_data`, `shared_group_data`, `owner_private`, `everyone_reads_admins_write`, `governed`, `group_read_admin_write`, `advanced` at line 1 column 37"
+  },
+  {
+    "case": "malformed JSON",
+    "path": ".maypop/kv-policy.json",
+    "content": "{\"schemaVersion\": 1,",
+    "error": ".maypop/kv-policy.json is not a valid KV policy: EOF while parsing a value at line 1 column 20"
+  },
+  {
+    "case": "empty file",
+    "path": ".maypop/kv-policy.json",
+    "content": "",
+    "error": ".maypop/kv-policy.json is not a valid KV policy: EOF while parsing a value at line 1 column 0"
+  },
+  {
+    "case": "trailing text",
+    "path": ".maypop/kv-policy.json",
+    "content": "{\"schemaVersion\": 1} x",
+    "error": ".maypop/kv-policy.json is not a valid KV policy: trailing characters at line 1 column 22"
+  },
+  {
+    "case": "preset with rules",
+    "path": ".maypop/kv-policy.json",
+    "content": "{\"schemaVersion\": 1, \"mode\": \"owner_private\", \"rules\": [{\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"**\"}]}",
+    "error": ".maypop/kv-policy.json is not a valid KV policy: preset KV policies cannot also declare rules"
+  },
+  {
+    "case": "no actions",
+    "path": ".maypop/kv-policy.json",
+    "content": "{\"schemaVersion\": 1, \"mode\": \"advanced\", \"rules\": [{\"actions\": [], \"roles\": [\"user\"], \"key\": \"**\"}]}",
+    "error": ".maypop/kv-policy.json is not a valid KV policy: KV policy rule 0 has no actions"
+  },
+  {
+    "case": "unknown action",
+    "path": ".maypop/kv-policy.json",
+    "content": "{\"schemaVersion\": 1, \"mode\": \"advanced\", \"rules\": [{\"actions\": [\"write\"], \"roles\": [\"user\"], \"key\": \"**\"}]}",
+    "error": ".maypop/kv-policy.json is not a valid KV policy: unknown variant `write`, expected one of `read`, `create`, `update`, `delete`, `sync` at line 1 column 71"
+  },
+  {
+    "case": "unknown role",
+    "path": ".maypop/kv-policy.json",
+    "content": "{\"schemaVersion\": 1, \"mode\": \"advanced\", \"rules\": [{\"actions\": [\"read\"], \"roles\": [\"editor\"], \"key\": \"**\"}]}",
+    "error": ".maypop/kv-policy.json is not a valid KV policy: unknown variant `editor`, expected one of `guest`, `user`, `admin`, `owner` at line 1 column 91"
+  },
+  {
+    "case": "nobody named",
+    "path": ".maypop/kv-policy.json",
+    "content": "{\"schemaVersion\": 1, \"mode\": \"advanced\", \"rules\": [{\"actions\": [\"read\"], \"key\": \"**\"}]}",
+    "error": ".maypop/kv-policy.json is not a valid KV policy: KV policy rule 0 must name either roles or an entitlement"
+  },
+  {
+    "case": "roles and an entitlement",
+    "path": ".maypop/kv-policy.json",
+    "content": "{\"schemaVersion\": 1, \"mode\": \"advanced\", \"rules\": [{\"roles\": [\"user\"], \"entitlement\": \"pro\", \"actions\": [\"read\", \"create\"], \"key\": \"notes/{memberId}/**\"}]}",
+    "error": ".maypop/kv-policy.json is not a valid KV policy: KV policy rule 0 must name either roles or an entitlement"
+  },
+  {
+    "case": "invalid entitlement",
+    "path": ".maypop/kv-policy.json",
+    "content": "{\"schemaVersion\": 1, \"mode\": \"advanced\", \"rules\": [{\"entitlement\": \"Pro Plan\", \"actions\": [\"read\", \"create\"], \"key\": \"notes/{memberId}/**\"}]}",
+    "error": ".maypop/kv-policy.json is not a valid KV policy: .maypop/kv-policy.json rule 0 has an invalid entitlement"
+  },
+  {
+    "case": "entitlement that is not text",
+    "path": ".maypop/kv-policy.json",
+    "content": "{\"schemaVersion\": 1, \"mode\": \"advanced\", \"rules\": [{\"entitlement\": 1, \"actions\": [\"read\", \"create\"], \"key\": \"notes/{memberId}/**\"}]}",
+    "error": ".maypop/kv-policy.json is not a valid KV policy: .maypop/kv-policy.json rule 0 has an invalid entitlement"
+  },
+  {
+    "case": "traversal",
+    "path": ".maypop/kv-policy.json",
+    "content": "{\"schemaVersion\": 1, \"mode\": \"advanced\", \"rules\": [{\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a/../b\"}]}",
+    "error": ".maypop/kv-policy.json is not a valid KV policy: KV policy rule 0 has an empty or traversal key segment"
+  },
+  {
+    "case": "early **",
+    "path": ".maypop/kv-policy.json",
+    "content": "{\"schemaVersion\": 1, \"mode\": \"advanced\", \"rules\": [{\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"**/a\"}]}",
+    "error": ".maypop/kv-policy.json is not a valid KV policy: KV policy rule 0 uses ** before the final segment"
+  },
+  {
+    "case": "unknown placeholder",
+    "path": ".maypop/kv-policy.json",
+    "content": "{\"schemaVersion\": 1, \"mode\": \"advanced\", \"rules\": [{\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"{userId}/a\"}]}",
+    "error": ".maypop/kv-policy.json is not a valid KV policy: KV policy rule 0 has an invalid literal key segment"
+  },
+  {
+    "case": "empty pattern",
+    "path": ".maypop/kv-policy.json",
+    "content": "{\"schemaVersion\": 1, \"mode\": \"advanced\", \"rules\": [{\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"\"}]}",
+    "error": ".maypop/kv-policy.json is not a valid KV policy: KV policy rule 0 has an invalid key pattern length"
+  },
+  {
+    "case": "misspelled rule field",
+    "path": ".maypop/kv-policy.json",
+    "content": "{\"schemaVersion\": 1, \"mode\": \"advanced\", \"rules\": [{\"actions\": [\"read\"], \"roles\": [\"user\"], \"path\": \"**\", \"key\": \"**\"}]}",
+    "error": ".maypop/kv-policy.json is not a valid KV policy: unknown field `path`, expected one of `actions`, `roles`, `key`, `owner`, `entitlement` at line 1 column 98"
+  },
+  {
+    "case": "too many rules",
+    "path": ".maypop/kv-policy.json",
+    "content": "{\"schemaVersion\": 1, \"rules\": [{\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"key\": \"a\"}]}",
+    "error": ".maypop/kv-policy.json is not a valid KV policy: KV policy exceeds 128 rules"
+  },
+  {
+    "case": "preset shared_app_data",
+    "path": ".maypop/drive-policy.json",
+    "content": "{\"schemaVersion\": 1, \"mode\": \"shared_app_data\"}",
+    "error": null
+  },
+  {
+    "case": "preset owner_private",
+    "path": ".maypop/drive-policy.json",
+    "content": "{\"schemaVersion\": 1, \"mode\": \"owner_private\"}",
+    "error": null
+  },
+  {
+    "case": "preset everyone_reads_admins_write",
+    "path": ".maypop/drive-policy.json",
+    "content": "{\"schemaVersion\": 1, \"mode\": \"everyone_reads_admins_write\"}",
+    "error": null
+  },
+  {
+    "case": "preset advanced",
+    "path": ".maypop/drive-policy.json",
+    "content": "{\"schemaVersion\": 1, \"mode\": \"advanced\"}",
+    "error": null
+  },
+  {
+    "case": "preset shared_group_data",
+    "path": ".maypop/drive-policy.json",
+    "content": "{\"schemaVersion\": 1, \"mode\": \"shared_group_data\"}",
+    "error": null
+  },
+  {
+    "case": "preset group_read_admin_write",
+    "path": ".maypop/drive-policy.json",
+    "content": "{\"schemaVersion\": 1, \"mode\": \"group_read_admin_write\"}",
+    "error": null
+  },
+  {
+    "case": "preset governed",
+    "path": ".maypop/drive-policy.json",
+    "content": "{\"schemaVersion\": 1, \"mode\": \"governed\"}",
+    "error": null
+  },
+  {
+    "case": "no mode",
+    "path": ".maypop/drive-policy.json",
+    "content": "{\"schemaVersion\": 1}",
+    "error": null
+  },
+  {
+    "case": "rule for roles",
+    "path": ".maypop/drive-policy.json",
+    "content": "{\"schemaVersion\": 1, \"mode\": \"advanced\", \"rules\": [{\"roles\": [\"guest\", \"user\"], \"actions\": [\"read\", \"create\"], \"name\": \"notes/{memberId}/**\"}]}",
+    "error": null
+  },
+  {
+    "case": "rule for an entitlement",
+    "path": ".maypop/drive-policy.json",
+    "content": "{\"schemaVersion\": 1, \"mode\": \"advanced\", \"rules\": [{\"entitlement\": \"pro\", \"actions\": [\"read\", \"create\"], \"name\": \"notes/{memberId}/**\"}]}",
+    "error": null
+  },
+  {
+    "case": "rule for the author",
+    "path": ".maypop/drive-policy.json",
+    "content": "{\"schemaVersion\": 1, \"mode\": \"advanced\", \"rules\": [{\"roles\": [\"user\"], \"owner\": {\"source\": \"entryAuthor\"}, \"actions\": [\"read\", \"create\"], \"name\": \"notes/{memberId}/**\"}]}",
+    "error": null
+  },
+  {
+    "case": "version instead of schemaVersion",
+    "path": ".maypop/drive-policy.json",
+    "content": "{\"version\": 1}",
+    "error": ".maypop/drive-policy.json is not a valid drive policy: unknown field `version`, expected one of `schemaVersion`, `mode`, `rules` at line 1 column 10"
+  },
+  {
+    "case": "unknown field",
+    "path": ".maypop/drive-policy.json",
+    "content": "{\"schemaVersion\": 1, \"mode\": \"shared_app_data\", \"note\": \"x\"}",
+    "error": ".maypop/drive-policy.json is not a valid drive policy: unknown field `note`, expected one of `schemaVersion`, `mode`, `rules` at line 1 column 54"
+  },
+  {
+    "case": "missing schemaVersion",
+    "path": ".maypop/drive-policy.json",
+    "content": "{\"mode\": \"shared_app_data\"}",
+    "error": ".maypop/drive-policy.json is not a valid drive policy: missing field `schemaVersion` at line 1 column 27"
+  },
+  {
+    "case": "later schema version",
+    "path": ".maypop/drive-policy.json",
+    "content": "{\"schemaVersion\": 2, \"mode\": \"shared_app_data\"}",
+    "error": ".maypop/drive-policy.json is not a valid drive policy: unsupported drive policy schema version 2"
+  },
+  {
+    "case": "unknown mode",
+    "path": ".maypop/drive-policy.json",
+    "content": "{\"schemaVersion\": 1, \"mode\": \"public\"}",
+    "error": ".maypop/drive-policy.json is not a valid drive policy: unknown variant `public`, expected one of `shared_app_data`, `shared_group_data`, `owner_private`, `everyone_reads_admins_write`, `governed`, `group_read_admin_write`, `advanced` at line 1 column 37"
+  },
+  {
+    "case": "malformed JSON",
+    "path": ".maypop/drive-policy.json",
+    "content": "{\"schemaVersion\": 1,",
+    "error": ".maypop/drive-policy.json is not a valid drive policy: EOF while parsing a value at line 1 column 20"
+  },
+  {
+    "case": "empty file",
+    "path": ".maypop/drive-policy.json",
+    "content": "",
+    "error": ".maypop/drive-policy.json is not a valid drive policy: EOF while parsing a value at line 1 column 0"
+  },
+  {
+    "case": "trailing text",
+    "path": ".maypop/drive-policy.json",
+    "content": "{\"schemaVersion\": 1} x",
+    "error": ".maypop/drive-policy.json is not a valid drive policy: trailing characters at line 1 column 22"
+  },
+  {
+    "case": "preset with rules",
+    "path": ".maypop/drive-policy.json",
+    "content": "{\"schemaVersion\": 1, \"mode\": \"owner_private\", \"rules\": [{\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"**\"}]}",
+    "error": ".maypop/drive-policy.json is not a valid drive policy: preset drive policies cannot also declare rules"
+  },
+  {
+    "case": "no actions",
+    "path": ".maypop/drive-policy.json",
+    "content": "{\"schemaVersion\": 1, \"mode\": \"advanced\", \"rules\": [{\"actions\": [], \"roles\": [\"user\"], \"name\": \"**\"}]}",
+    "error": ".maypop/drive-policy.json is not a valid drive policy: drive policy rule 0 has no actions"
+  },
+  {
+    "case": "unknown action",
+    "path": ".maypop/drive-policy.json",
+    "content": "{\"schemaVersion\": 1, \"mode\": \"advanced\", \"rules\": [{\"actions\": [\"write\"], \"roles\": [\"user\"], \"name\": \"**\"}]}",
+    "error": ".maypop/drive-policy.json is not a valid drive policy: unknown variant `write`, expected one of `read`, `create`, `update`, `delete` at line 1 column 71"
+  },
+  {
+    "case": "unknown role",
+    "path": ".maypop/drive-policy.json",
+    "content": "{\"schemaVersion\": 1, \"mode\": \"advanced\", \"rules\": [{\"actions\": [\"read\"], \"roles\": [\"editor\"], \"name\": \"**\"}]}",
+    "error": ".maypop/drive-policy.json is not a valid drive policy: unknown variant `editor`, expected one of `guest`, `user`, `admin`, `owner` at line 1 column 91"
+  },
+  {
+    "case": "nobody named",
+    "path": ".maypop/drive-policy.json",
+    "content": "{\"schemaVersion\": 1, \"mode\": \"advanced\", \"rules\": [{\"actions\": [\"read\"], \"name\": \"**\"}]}",
+    "error": ".maypop/drive-policy.json is not a valid drive policy: drive policy rule 0 must name either roles or an entitlement"
+  },
+  {
+    "case": "roles and an entitlement",
+    "path": ".maypop/drive-policy.json",
+    "content": "{\"schemaVersion\": 1, \"mode\": \"advanced\", \"rules\": [{\"roles\": [\"user\"], \"entitlement\": \"pro\", \"actions\": [\"read\", \"create\"], \"name\": \"notes/{memberId}/**\"}]}",
+    "error": ".maypop/drive-policy.json is not a valid drive policy: drive policy rule 0 must name either roles or an entitlement"
+  },
+  {
+    "case": "invalid entitlement",
+    "path": ".maypop/drive-policy.json",
+    "content": "{\"schemaVersion\": 1, \"mode\": \"advanced\", \"rules\": [{\"entitlement\": \"Pro Plan\", \"actions\": [\"read\", \"create\"], \"name\": \"notes/{memberId}/**\"}]}",
+    "error": ".maypop/drive-policy.json is not a valid drive policy: .maypop/drive-policy.json rule 0 has an invalid entitlement"
+  },
+  {
+    "case": "entitlement that is not text",
+    "path": ".maypop/drive-policy.json",
+    "content": "{\"schemaVersion\": 1, \"mode\": \"advanced\", \"rules\": [{\"entitlement\": 1, \"actions\": [\"read\", \"create\"], \"name\": \"notes/{memberId}/**\"}]}",
+    "error": ".maypop/drive-policy.json is not a valid drive policy: .maypop/drive-policy.json rule 0 has an invalid entitlement"
+  },
+  {
+    "case": "traversal",
+    "path": ".maypop/drive-policy.json",
+    "content": "{\"schemaVersion\": 1, \"mode\": \"advanced\", \"rules\": [{\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a/../b\"}]}",
+    "error": ".maypop/drive-policy.json is not a valid drive policy: drive policy rule 0 has an empty or traversal name segment"
+  },
+  {
+    "case": "early **",
+    "path": ".maypop/drive-policy.json",
+    "content": "{\"schemaVersion\": 1, \"mode\": \"advanced\", \"rules\": [{\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"**/a\"}]}",
+    "error": ".maypop/drive-policy.json is not a valid drive policy: drive policy rule 0 uses ** before the final segment"
+  },
+  {
+    "case": "unknown placeholder",
+    "path": ".maypop/drive-policy.json",
+    "content": "{\"schemaVersion\": 1, \"mode\": \"advanced\", \"rules\": [{\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"{userId}/a\"}]}",
+    "error": ".maypop/drive-policy.json is not a valid drive policy: drive policy rule 0 has an invalid literal name segment"
+  },
+  {
+    "case": "empty pattern",
+    "path": ".maypop/drive-policy.json",
+    "content": "{\"schemaVersion\": 1, \"mode\": \"advanced\", \"rules\": [{\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"\"}]}",
+    "error": ".maypop/drive-policy.json is not a valid drive policy: drive policy rule 0 has an invalid name pattern length"
+  },
+  {
+    "case": "misspelled rule field",
+    "path": ".maypop/drive-policy.json",
+    "content": "{\"schemaVersion\": 1, \"mode\": \"advanced\", \"rules\": [{\"actions\": [\"read\"], \"roles\": [\"user\"], \"path\": \"**\", \"name\": \"**\"}]}",
+    "error": ".maypop/drive-policy.json is not a valid drive policy: unknown field `path`, expected one of `actions`, `roles`, `name`, `owner`, `contentTypes`, `maxBytes`, `entitlement` at line 1 column 98"
+  },
+  {
+    "case": "too many rules",
+    "path": ".maypop/drive-policy.json",
+    "content": "{\"schemaVersion\": 1, \"rules\": [{\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}, {\"actions\": [\"read\"], \"roles\": [\"user\"], \"name\": \"a\"}]}",
+    "error": ".maypop/drive-policy.json is not a valid drive policy: drive policy exceeds 128 rules"
+  },
+  {
+    "case": "owner JSON pointer",
+    "path": ".maypop/kv-policy.json",
+    "content": "{\"schemaVersion\": 1, \"mode\": \"advanced\", \"rules\": [{\"actions\": [\"update\"], \"roles\": [\"user\"], \"key\": \"**\", \"owner\": {\"source\": \"jsonPointer\", \"pointer\": \"/author\"}}]}",
+    "error": null
+  },
+  {
+    "case": "sync action",
+    "path": ".maypop/kv-policy.json",
+    "content": "{\"schemaVersion\": 1, \"mode\": \"advanced\", \"rules\": [{\"actions\": [\"sync\"], \"roles\": [\"user\"], \"key\": \"**\"}]}",
+    "error": null
+  },
+  {
+    "case": "owner pointer without a slash",
+    "path": ".maypop/kv-policy.json",
+    "content": "{\"schemaVersion\": 1, \"mode\": \"advanced\", \"rules\": [{\"actions\": [\"update\"], \"roles\": [\"user\"], \"key\": \"**\", \"owner\": {\"source\": \"jsonPointer\", \"pointer\": \"author\"}}]}",
+    "error": ".maypop/kv-policy.json is not a valid KV policy: KV policy rule 0 has an invalid owner JSON pointer"
+  },
+  {
+    "case": "owner pointer with an empty segment",
+    "path": ".maypop/kv-policy.json",
+    "content": "{\"schemaVersion\": 1, \"mode\": \"advanced\", \"rules\": [{\"actions\": [\"update\"], \"roles\": [\"user\"], \"key\": \"**\", \"owner\": {\"source\": \"jsonPointer\", \"pointer\": \"/a//b\"}}]}",
+    "error": ".maypop/kv-policy.json is not a valid KV policy: KV policy rule 0 has an empty owner JSON pointer segment"
+  },
+  {
+    "case": "owner pointer with a bad escape",
+    "path": ".maypop/kv-policy.json",
+    "content": "{\"schemaVersion\": 1, \"mode\": \"advanced\", \"rules\": [{\"actions\": [\"update\"], \"roles\": [\"user\"], \"key\": \"**\", \"owner\": {\"source\": \"jsonPointer\", \"pointer\": \"/a~2\"}}]}",
+    "error": ".maypop/kv-policy.json is not a valid KV policy: KV policy rule 0 has an invalid JSON pointer escape"
+  },
+  {
+    "case": "limits",
+    "path": ".maypop/drive-policy.json",
+    "content": "{\"schemaVersion\": 1, \"mode\": \"advanced\", \"rules\": [{\"contentTypes\": [\"image/png\"], \"maxBytes\": 52428800, \"actions\": [\"create\"], \"roles\": [\"user\"], \"name\": \"**\"}]}",
+    "error": null
+  },
+  {
+    "case": "sync action",
+    "path": ".maypop/drive-policy.json",
+    "content": "{\"schemaVersion\": 1, \"mode\": \"advanced\", \"rules\": [{\"actions\": [\"sync\"], \"roles\": [\"user\"], \"name\": \"**\"}]}",
+    "error": ".maypop/drive-policy.json is not a valid drive policy: unknown variant `sync`, expected one of `read`, `create`, `update`, `delete` at line 1 column 70"
+  },
+  {
+    "case": "owner JSON pointer",
+    "path": ".maypop/drive-policy.json",
+    "content": "{\"schemaVersion\": 1, \"mode\": \"advanced\", \"rules\": [{\"owner\": {\"source\": \"jsonPointer\", \"pointer\": \"/a\"}, \"actions\": [\"create\"], \"roles\": [\"user\"], \"name\": \"**\"}]}",
+    "error": ".maypop/drive-policy.json is not a valid drive policy: unknown variant `jsonPointer`, expected `entryAuthor` at line 1 column 85"
+  },
+  {
+    "case": "uppercase content type",
+    "path": ".maypop/drive-policy.json",
+    "content": "{\"schemaVersion\": 1, \"mode\": \"advanced\", \"rules\": [{\"contentTypes\": [\"Image/PNG\"], \"actions\": [\"create\"], \"roles\": [\"user\"], \"name\": \"**\"}]}",
+    "error": ".maypop/drive-policy.json is not a valid drive policy: drive policy rule 0 contentTypes must be lowercase media types"
+  },
+  {
+    "case": "no content types",
+    "path": ".maypop/drive-policy.json",
+    "content": "{\"schemaVersion\": 1, \"mode\": \"advanced\", \"rules\": [{\"contentTypes\": [], \"actions\": [\"create\"], \"roles\": [\"user\"], \"name\": \"**\"}]}",
+    "error": ".maypop/drive-policy.json is not a valid drive policy: drive policy rule 0 contentTypes must be lowercase media types"
+  },
+  {
+    "case": "maxBytes over the upload cap",
+    "path": ".maypop/drive-policy.json",
+    "content": "{\"schemaVersion\": 1, \"mode\": \"advanced\", \"rules\": [{\"maxBytes\": 52428801, \"actions\": [\"create\"], \"roles\": [\"user\"], \"name\": \"**\"}]}",
+    "error": ".maypop/drive-policy.json is not a valid drive policy: drive policy rule 0 maxBytes must be a positive integer up to the upload cap"
+  },
+  {
+    "case": "maxBytes of zero",
+    "path": ".maypop/drive-policy.json",
+    "content": "{\"schemaVersion\": 1, \"mode\": \"advanced\", \"rules\": [{\"maxBytes\": 0, \"actions\": [\"create\"], \"roles\": [\"user\"], \"name\": \"**\"}]}",
+    "error": ".maypop/drive-policy.json is not a valid drive policy: drive policy rule 0 maxBytes must be a positive integer up to the upload cap"
+  },
+  {
+    "case": "negative maxBytes",
+    "path": ".maypop/drive-policy.json",
+    "content": "{\"schemaVersion\": 1, \"mode\": \"advanced\", \"rules\": [{\"maxBytes\": -1, \"actions\": [\"create\"], \"roles\": [\"user\"], \"name\": \"**\"}]}",
+    "error": ".maypop/drive-policy.json is not a valid drive policy: drive policy rule 0 maxBytes must be a positive integer up to the upload cap"
+  }
+]

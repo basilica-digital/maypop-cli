@@ -5,6 +5,23 @@ All notable changes to the Maypop CLI are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project uses [Semantic Versioning](https://semver.org/).
 
+## 0.10.0 - 2026-12-31
+
+### Added
+
+- `maypop ai audio` takes `--kind sfx`, `music` or `speech` (the default), plus `--duration` and `--loop` for sound effects.
+- `maypop policy check` validates `.maypop/kv-policy.json` and `.maypop/drive-policy.json` offline, and `maypop publish` now stops on an invalid one before it builds or uploads anything.
+
+### Changed
+
+- `maypop` now sends its version number with each request, so Maypop can tell which CLI versions people use.
+- `maypop ai image --tier` now takes `lite` (the default), `smart` or `pro`; `fast` and `quality` still work as other names for `lite` and `pro`.
+- When Maypop refuses a command, `maypop` now prints the server's own message, with an upgrade link when there is one, instead of raw JSON or a fixed Pro plan message.
+
+### Fixed
+
+- `maypop publish` and `maypop migrate` now retry the Git push for up to 15 seconds when Maypop's Git server is briefly unavailable, instead of failing at once.
+
 ## 0.9.0 - 2026-12-28
 
 ### Added

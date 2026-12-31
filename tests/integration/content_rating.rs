@@ -7,6 +7,8 @@ use std::{
     time::Duration,
 };
 
+use super::common;
+
 #[test]
 fn apply_sends_the_declaration_and_shows_the_rating_in_force() {
     let directory = std::env::temp_dir().join(format!("maypop-rating-{}", uuid::Uuid::new_v4()));
@@ -66,7 +68,7 @@ fn apply_sends_the_declaration_and_shows_the_rating_in_force() {
         write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body).unwrap();
         request
     });
-    let output = Command::new(env!("CARGO_BIN_EXE_maypop"))
+    let output = Command::new(common::maypop_bin())
         .args(["--api-url", &api_url, "app", "apply"])
         .current_dir(&directory)
         .env("MAYPOP_TOKEN", "test-token")
@@ -182,7 +184,7 @@ fn legacy_server_warns_for_rating_writes_but_info_remains_readable() {
             respond(&mut stream, &response_info(rating));
             request
         });
-        let output = Command::new(env!("CARGO_BIN_EXE_maypop"))
+        let output = Command::new(common::maypop_bin())
             .args(["--url", &api_url])
             .args(command)
             .current_dir(&directory)
@@ -332,7 +334,7 @@ fn run_publish(app_config: &str, effective: Option<&str>) -> (std::process::Outp
         }
         requests
     });
-    let output = Command::new(env!("CARGO_BIN_EXE_maypop"))
+    let output = Command::new(common::maypop_bin())
         .args(["publish", "--api-url", &api_url])
         .current_dir(&repository)
         .env("MAYPOP_TOKEN", "test-token")

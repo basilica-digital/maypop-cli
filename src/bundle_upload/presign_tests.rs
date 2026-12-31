@@ -51,7 +51,7 @@ fn collect_skips_server_functions_and_project_metadata_while_keeping_static_asse
 }
 
 #[tokio::test]
-async fn upload_directory_presign_html_403_reports_method_and_route_path() {
+async fn upload_directory_presign_html_403_reports_the_route_without_the_page() {
     let root_dir = tempfile::tempdir().unwrap();
     fs::write(root_dir.path().join("index.html"), b"<html>ok</html>").unwrap();
 
@@ -85,6 +85,6 @@ async fn upload_directory_presign_html_403_reports_method_and_route_path() {
 
     assert_eq!(
         format!("{err:#}"),
-        format!("Maypop returned 403 Forbidden for POST /bundles/presign: {html}")
+        "Maypop returned 403 Forbidden for POST /bundles/presign: the response was a web page, not a Maypop error"
     );
 }

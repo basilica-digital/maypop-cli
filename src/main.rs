@@ -8,6 +8,7 @@ mod data;
 mod functions;
 mod http;
 mod mcp;
+mod policy;
 mod products;
 mod project;
 mod references;
@@ -133,6 +134,9 @@ async fn run() -> Result<()> {
             )
             .await
         }
+        Commands::Policy {
+            command: PolicyCommands::Check { json },
+        } => policy::check(json),
         Commands::Migrate => user_commands::migrate(profile.as_deref(), token).await,
         Commands::Info => user_commands::info(profile.as_deref(), token).await,
         Commands::App {
@@ -219,6 +223,9 @@ async fn run() -> Result<()> {
                 AiCommands::Audio {
                     prompt,
                     output,
+                    kind,
+                    duration,
+                    looping,
                     format,
                     force,
                 } => {
@@ -226,7 +233,12 @@ async fn run() -> Result<()> {
                         account,
                         &prompt,
                         &output,
-                        format.map(AudioFormat::as_str),
+                        ai::AudioOptions {
+                            kind,
+                            duration,
+                            looping,
+                            format: format.map(AudioFormat::as_str),
+                        },
                         force,
                     )
                     .await

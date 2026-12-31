@@ -8,6 +8,6 @@ the version are in [`README.md`](README.md).
 - **Output is an interface.** Scripts and agents read `--json` output and
   exit codes: add fields, never rename or drop one.
 - **A credential never reaches output.** Tokens stay out of help text,
-  errors, logs and `--json`; `tests/help.rs` guards the help text.
+  errors, logs and `--json`; `tests/integration/help.rs` guards the help text.
 - **The crate is public.** It ships as a release binary and is published to
   GitHub: no internal hosts, services or tickets in code, comments or config.

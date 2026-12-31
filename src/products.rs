@@ -229,7 +229,7 @@ impl ApiError {
                 let message = self.error.as_deref().unwrap_or(fallback);
                 match self.billing_url {
                     Some(url) => {
-                        let billing = settings_url(web, url);
+                        let billing = http::settings_url(web, url);
                         anyhow!("{message} Billing: {billing}")
                     }
                     None => anyhow!("{message}"),
@@ -238,7 +238,7 @@ impl ApiError {
             ("payout_account_required", _) => {
                 let message = "The app owner must set up payouts in Maypop Settings → Payouts.";
                 match self.payouts_url {
-                    Some(url) => anyhow!("{message} {}", settings_url(web, url)),
+                    Some(url) => anyhow!("{message} {}", http::settings_url(web, url)),
                     None => anyhow!("{message}"),
                 }
             }
@@ -262,12 +262,6 @@ impl ApiError {
             _ => anyhow!("Maypop returned {status}."),
         }
     }
-}
-
-fn settings_url(web: Option<&Url>, url: String) -> String {
-    web.filter(|_| url.starts_with('/') && !url.starts_with("//"))
-        .and_then(|origin| origin.join(&url).ok())
-        .map_or(url, |absolute| absolute.to_string())
 }
 
 #[cfg(test)]

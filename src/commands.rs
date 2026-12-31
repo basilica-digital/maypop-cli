@@ -94,6 +94,11 @@ pub(crate) enum Commands {
         #[arg(long = "prebuilt-digest", hide = true)]
         prebuilt_digest: Option<String>,
     },
+    /// Check the access policies this app publishes
+    Policy {
+        #[command(subcommand)]
+        command: PolicyCommands,
+    },
     /// Move the Git remote onto this app's repository and push HEAD
     Migrate,
     /// Show the current app
@@ -264,6 +269,16 @@ pub(crate) enum AppCommands {
 }
 
 #[derive(Subcommand)]
+pub(crate) enum PolicyCommands {
+    /// Validate .maypop/kv-policy.json and .maypop/drive-policy.json offline
+    Check {
+        /// Print machine-readable JSON
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Subcommand)]
 pub(crate) enum ProfileCommands {
     /// List saved profiles
     List,
@@ -278,8 +293,19 @@ pub(crate) enum ProfileCommands {
 impl ImageTier {
     pub(crate) fn as_str(self) -> &'static str {
         match self {
-            Self::Fast => "fast",
-            Self::Quality => "quality",
+            Self::Lite => "lite",
+            Self::Smart => "smart",
+            Self::Pro => "pro",
+        }
+    }
+}
+
+impl AudioKind {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Speech => "speech",
+            Self::Music => "music",
+            Self::Sfx => "sfx",
         }
     }
 }

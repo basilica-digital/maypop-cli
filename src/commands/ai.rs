@@ -10,8 +10,8 @@ pub(crate) enum AiCommands {
         /// Destination PNG path
         #[arg(short, long)]
         output: PathBuf,
-        /// Generation tier
-        #[arg(long, value_enum, default_value = "fast")]
+        /// Generation tier: smart for a key image, pro for a hero image or detailed text
+        #[arg(long, value_enum, default_value = "lite")]
         tier: ImageTier,
         /// Resolution preset or WIDTHxHEIGHT pixels
         #[arg(long, default_value = "2K")]
@@ -28,6 +28,15 @@ pub(crate) enum AiCommands {
         /// Destination .mp3 or .wav path
         #[arg(short, long)]
         output: PathBuf,
+        /// What to generate: sfx for a chime or effect, music for a full track
+        #[arg(long, visible_alias = "type", value_enum, default_value = "speech")]
+        kind: AudioKind,
+        /// Sound effect length in seconds, 0.5 to 30 (sfx only)
+        #[arg(long)]
+        duration: Option<f64>,
+        /// Make the sound effect loop smoothly; needs .mp3 (sfx only)
+        #[arg(long = "loop")]
+        looping: bool,
         /// Audio format; defaults to the destination extension
         #[arg(long, value_enum)]
         format: Option<AudioFormat>,
@@ -70,8 +79,19 @@ pub(crate) enum AiCommands {
 #[derive(Clone, Copy, Default, PartialEq, Eq, ValueEnum)]
 pub(crate) enum ImageTier {
     #[default]
-    Fast,
-    Quality,
+    #[value(alias = "fast")]
+    Lite,
+    Smart,
+    #[value(alias = "quality")]
+    Pro,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, ValueEnum)]
+pub(crate) enum AudioKind {
+    #[default]
+    Speech,
+    Music,
+    Sfx,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]

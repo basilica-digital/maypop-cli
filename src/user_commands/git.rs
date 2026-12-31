@@ -1,4 +1,13 @@
+use std::time::Duration;
+
 use super::*;
+
+const PUSH_RETRY_DELAYS: [Duration; 4] = [
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+    Duration::from_secs(4),
+    Duration::from_secs(8),
+];
 
 pub(super) fn prepare_repository(path: &Path) -> Result<PathBuf> {
     Command::new("git")
@@ -105,14 +114,59 @@ pub(super) fn push_head_to_app(
     api_url: &str,
     token: &str,
 ) -> Result<()> {
+    push_head_to_app_with_retries(repository, remote, api_url, token, &PUSH_RETRY_DELAYS)
+}
+
+pub(super) fn push_head_to_app_with_retries(
+    repository: &Path,
+    remote: &str,
+    api_url: &str,
+    token: &str,
+    retry_delays: &[Duration],
+) -> Result<()> {
     let args = git_head_push_args(remote);
-    run_git_with_auth(
-        repository,
-        remote,
-        &args.iter().map(String::as_str).collect::<Vec<_>>(),
-        api_url,
-        token,
-    )
+    let args = args.iter().map(String::as_str).collect::<Vec<_>>();
+    let mut retry_delays = retry_delays.iter();
+    loop {
+        let output = git_output_with_auth(repository, remote, &args, api_url, token)?;
+        if output.status.success() {
+            return Ok(());
+        }
+        let message = stderr(&output);
+        let retry_delay = retry_delays
+            .next()
+            .filter(|_| is_transient_push_failure(&message));
+        let Some(delay) = retry_delay else {
+            bail!("git {} failed: {message}", args.join(" "));
+        };
+        eprintln!(
+            "Maypop's Git server is briefly unavailable; pushing again in {}s.",
+            delay.as_secs()
+        );
+        std::thread::sleep(*delay);
+    }
+}
+
+fn is_transient_push_failure(stderr: &str) -> bool {
+    const TRANSIENT: &[&str] = &[
+        "http 502",
+        "http 503",
+        "http 504",
+        "returned error: 502",
+        "returned error: 503",
+        "returned error: 504",
+        "could not resolve",
+        "failed to connect",
+        "connection reset",
+        "empty reply",
+    ];
+    let from_git = stderr
+        .lines()
+        .filter(|line| !line.starts_with("remote:"))
+        .collect::<Vec<_>>()
+        .join("\n")
+        .to_lowercase();
+    !from_git.contains("rejected]") && TRANSIENT.iter().any(|sign| from_git.contains(sign))
 }
 
 /// The name of the remote that points at this app, whatever it is called.
@@ -368,13 +422,13 @@ pub(super) fn run_git(repository: &Path, args: &[&str]) -> Result<()> {
     Ok(())
 }
 
-fn run_git_with_auth(
+fn git_output_with_auth(
     repository: &Path,
     remote: &str,
     args: &[&str],
     api_url: &str,
     token: &str,
-) -> Result<()> {
+) -> Result<Output> {
     #[cfg(test)]
     LAST_GIT_ARGS.with(|cell| {
         *cell.borrow_mut() = args.iter().map(|arg| (*arg).to_string()).collect();
@@ -391,15 +445,11 @@ fn run_git_with_auth(
     )?;
     let mut command = isolated.command(args);
     command
+        .env("LC_ALL", "C")
         .env("MAYPOP_URL", &origin)
-        .env("MAYPOP_TOKEN", token);
-    let output = command
+        .env("MAYPOP_TOKEN", token)
         .output()
-        .with_context(|| format!("could not run git {}", args.join(" ")))?;
-    if !output.status.success() {
-        bail!("git {} failed: {}", args.join(" "), stderr(&output));
-    }
-    Ok(())
+        .with_context(|| format!("could not run git {}", args.join(" ")))
 }
 
 pub(super) fn isolated_git_output(repository: &Path, args: &[&str]) -> Result<Output> {

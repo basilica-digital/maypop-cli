@@ -9,6 +9,8 @@ use std::{
 
 use serde_json::{Value, json};
 
+use super::common;
+
 const APP: &str = "11111111-1111-4111-8111-111111111111";
 const PRODUCT: &str = "22222222-2222-4222-8222-222222222222";
 const OFFER: &str = "33333333-3333-4333-8333-333333333333";
@@ -73,7 +75,7 @@ impl<'a> Exchange<'a> {
 }
 
 fn cli() -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_maypop"));
+    let mut command = Command::new(common::maypop_bin());
     command
         .current_dir(std::env::temp_dir())
         .env_remove("MAYPOP_PROFILE")

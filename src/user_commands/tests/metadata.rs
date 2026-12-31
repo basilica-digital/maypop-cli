@@ -92,7 +92,7 @@ fn init_as_public_lets_signed_in_visitors_save_by_default() {
 }
 
 #[test]
-fn web_app_url_drops_the_api_label() {
+fn web_app_url_opens_the_web_app_the_api_belongs_to() {
     assert_eq!(
         web_app_url("https://api.app.maypop.ai/", "a1").as_deref(),
         Some("https://app.maypop.ai/app/a1")
@@ -101,5 +101,8 @@ fn web_app_url_drops_the_api_label() {
         web_app_url("https://api.dev.maypop.ai", "a1").as_deref(),
         Some("https://dev.maypop.ai/app/a1")
     );
-    assert_eq!(web_app_url("http://localhost:3000", "a1"), None);
+    assert_eq!(
+        web_app_url("http://localhost:3000", "a1").as_deref(),
+        Some("http://localhost:1420/app/a1")
+    );
 }

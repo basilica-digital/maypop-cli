@@ -334,7 +334,6 @@ pub(crate) async fn migrate(
 
 /// The web app serves on the API host minus its `api.` label
 /// (`api.app.maypop.ai` -> `app.maypop.ai`); the app page is `/app/:appId`.
-/// `None` for API hosts that don't follow that scheme (e.g. localhost).
 pub(super) fn web_app_url(api_url: &str, app_id: &str) -> Option<String> {
     let web = http_request::web_origin(&Url::parse(api_url).ok()?)?;
     Some(format!(

@@ -2,58 +2,51 @@ use clap::{CommandFactory, Parser};
 
 use super::*;
 
+const PRODUCT_COMMANDS: [&str; 16] = [
+    "auth",
+    "init",
+    "reference",
+    "dev",
+    "functions",
+    "publish",
+    "policy",
+    "migrate",
+    "info",
+    "app",
+    "data",
+    "products",
+    "status",
+    "ai",
+    "mcp",
+    "profile",
+];
+
+#[cfg(not(feature = "admin"))]
+const ADMIN_COMMANDS: [&str; 0] = [];
+#[cfg(feature = "admin")]
+const ADMIN_COMMANDS: [&str; 8] = [
+    "health",
+    "presign",
+    "pull",
+    "explore",
+    "explore-custom",
+    "create-app",
+    "screenshot",
+    "upload-bundle",
+];
+
 #[test]
-fn default_binary_exposes_only_the_product_workflows() {
+fn visible_commands_are_the_product_ones_plus_admin_builds_extras() {
     let command = Cli::command();
     assert_eq!(command.get_version(), Some(env!("CARGO_PKG_VERSION")));
-    let visible = command
+    let (admin, product): (Vec<_>, Vec<_>) = command
         .get_subcommands()
         .filter(|subcommand| !subcommand.is_hide_set())
         .map(|subcommand| subcommand.get_name())
         .filter(|name| *name != "help")
-        .collect::<Vec<_>>();
-
-    #[cfg(not(feature = "admin"))]
-    assert_eq!(
-        visible,
-        [
-            "auth",
-            "init",
-            "reference",
-            "dev",
-            "functions",
-            "publish",
-            "migrate",
-            "info",
-            "app",
-            "data",
-            "products",
-            "status",
-            "ai",
-            "mcp",
-            "profile"
-        ]
-    );
-    #[cfg(feature = "admin")]
-    for required in [
-        "auth",
-        "init",
-        "reference",
-        "dev",
-        "functions",
-        "publish",
-        "migrate",
-        "info",
-        "app",
-        "data",
-        "products",
-        "status",
-        "ai",
-        "mcp",
-        "profile",
-    ] {
-        assert!(visible.contains(&required));
-    }
+        .partition(|name| ADMIN_COMMANDS.contains(name));
+    assert_eq!(product, PRODUCT_COMMANDS);
+    assert_eq!(admin, ADMIN_COMMANDS);
 }
 
 #[test]

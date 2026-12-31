@@ -178,7 +178,7 @@ fn contains_unsafe_url_char(raw: &str) -> bool {
         .any(|ch| ch.is_control() || ch.is_whitespace() || is_shell_metachar(ch))
 }
 
-fn is_loopback_host(host: Option<Host<&str>>) -> bool {
+pub(crate) fn is_loopback_host(host: Option<Host<&str>>) -> bool {
     match host {
         Some(Host::Domain(domain)) => domain.eq_ignore_ascii_case("localhost"),
         Some(Host::Ipv4(addr)) => addr == Ipv4Addr::LOCALHOST,
@@ -396,7 +396,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_plan_refusal_ends_the_poll_with_the_server_sentence_and_billing_link() {
+    async fn a_refusal_ends_the_poll_with_the_server_sentence() {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let api_url = format!("http://{}", listener.local_addr().unwrap());
         serve(
@@ -407,19 +407,16 @@ mod tests {
                     r#"{"deviceCode":"mda1.x.y","userCode":"ZELL-JC3J","verificationUri":"http://localhost:1420/cli/auth","verificationUriComplete":"http://localhost:1420/cli/auth?code=ZELLJC3J","expiresIn":600,"interval":1}"#,
                 ),
                 (
-                    "402 Payment Required",
-                    r#"{"code":"plan_required","error":"The Maypop CLI is included with Pro.","billingUrl":"https://app.maypop.ai/user/user_1?tab=billing"}"#,
+                    "403 Forbidden",
+                    r#"{"code":"account_suspended","error":"This account is suspended."}"#,
                 ),
             ],
         );
 
         let Err(error) = authenticate(&crate::http::client(), &api_url, "test", true).await else {
-            panic!("a plan refusal ends authentication");
+            panic!("a refusal ends authentication");
         };
-        assert_eq!(
-            error.to_string(),
-            "The Maypop CLI is included with Pro. Upgrade at https://app.maypop.ai/user/user_1?tab=billing"
-        );
+        assert_eq!(error.to_string(), "This account is suspended.");
     }
 
     #[tokio::test]

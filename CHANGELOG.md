@@ -5,6 +5,21 @@ All notable changes to the Maypop CLI are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project uses [Semantic Versioning](https://semver.org/).
 
+## 0.11.0 - 2026-12-31
+
+### Added
+
+- Install or update the CLI with one command: `curl -fsSL https://maypop.ai/install.sh | sh` on macOS and Linux, or `irm https://maypop.ai/install.ps1 | iex` in PowerShell on Windows.
+- Releases include a build for Linux on Arm64.
+
+### Changed
+
+- `maypop auth` works on every Maypop plan, including Free.
+
+### Fixed
+
+- Plan-limit errors now print a full, clickable billing URL when the CLI targets a local Maypop server, and `maypop publish` prints the local link to the app.
+
 ## 0.10.0 - 2026-12-31
 
 ### Added

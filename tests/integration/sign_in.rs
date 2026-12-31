@@ -47,16 +47,11 @@ fn no_profiles() -> PathBuf {
 }
 
 // INTENT(status_gives_the_reason_the_server_refused_the_login): `status` called every refusal
-// "token expired or revoked", so people signed in again while the plan or new terms blocked a login
-// that was still valid.
+// "token expired or revoked", so people signed in again while new terms blocked a login that was
+// still valid.
 #[test]
 fn status_gives_the_reason_the_server_refused_the_login() {
     for (status, body, reason) in [
-        (
-            "402 Payment Required",
-            json!({"code": "plan_required", "error": "The Maypop CLI is included with Pro.", "billingUrl": "https://example.com/billing"}),
-            "The Maypop CLI is included with Pro. Upgrade at https://example.com/billing",
-        ),
         (
             "403 Forbidden",
             json!({"code": "terms_required", "error": TERMS}),

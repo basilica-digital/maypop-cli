@@ -9,14 +9,33 @@ Rust command-line client for building and publishing Maypop apps with Git.
 
 ## Install
 
+On macOS or Linux:
+
+```sh
+curl -fsSL https://maypop.ai/install.sh | sh
+```
+
+On Windows, in PowerShell:
+
+```powershell
+irm https://maypop.ai/install.ps1 | iex
+```
+
+The scripts are [`install.sh`](install.sh) and [`install.ps1`](install.ps1).
+They download the latest release for your system, refuse it when its SHA-256
+checksum does not match, and install it without administrator rights:
+`~/.local/bin` on macOS and Linux, `%LOCALAPPDATA%\Programs\maypop` on Windows.
+Run the same command again to update. `MAYPOP_INSTALL_DIR` changes the folder
+and `MAYPOP_VERSION` picks a release.
+
 Each `v*` GitHub release contains a prebuilt `maypop` executable and SHA-256
 checksum for:
 
-- Linux x86-64.
+- Linux x86-64 and Arm64.
 - macOS Apple Silicon and Intel.
 - Windows x86-64.
 
-Download the archive for your platform from the
+To install by hand, download the archive for your platform from the
 [latest GitHub release](https://github.com/basilica-digital/maypop-cli/releases/latest),
 verify the adjacent `.sha256` file, extract it, and place `maypop` (or
 `maypop.exe`) somewhere on `PATH`.
@@ -57,7 +76,7 @@ one-time device secret, receives a 90-day Maypop access token, and saves it in
 an owner-only profiles file. Active CLI credentials appear in account settings,
 where the user can revoke any device immediately.
 
-The default binary has twelve product commands:
+The main product commands:
 
 - `maypop auth` signs in through the browser.
 - `maypop init` creates an unpublished app, initializes the current directory

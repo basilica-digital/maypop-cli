@@ -4,6 +4,8 @@ use anyhow::{Result, anyhow};
 use reqwest::{Client, ClientBuilder, Method, RequestBuilder, StatusCode, Url, header};
 use serde::{Deserialize, Serialize};
 
+use crate::auth::is_loopback_host;
+
 pub(crate) fn client_builder() -> ClientBuilder {
     if rustls::crypto::CryptoProvider::get_default().is_none() {
         let _ = rustls::crypto::ring::default_provider().install_default();
@@ -34,8 +36,23 @@ pub(crate) fn empty(request: RequestBuilder) -> RequestBuilder {
     request.header(header::CONTENT_LENGTH, 0)
 }
 
-/// Find the web origin for an API host that uses the `api.` label.
+const LOCAL_API_PORT: u16 = 3000;
+const LOCAL_WEB_PORT: u16 = 1420;
+const LOCAL_STACK_PORT_STEP: usize = 100;
+const LAST_LOCAL_STACK_OFFSET: u16 = 900;
+
+fn local_web_origin(api_url: &Url) -> Option<Url> {
+    let api_port = api_url.port()?;
+    let offset = (0..=LAST_LOCAL_STACK_OFFSET)
+        .step_by(LOCAL_STACK_PORT_STEP)
+        .find(|offset| LOCAL_API_PORT + offset == api_port)?;
+    Url::parse(&format!("http://localhost:{}", LOCAL_WEB_PORT + offset)).ok()
+}
+
 pub(crate) fn web_origin(api_url: &Url) -> Option<Url> {
+    if is_loopback_host(api_url.host()) {
+        return local_web_origin(api_url);
+    }
     let host = api_url.host_str()?.strip_prefix("api.")?;
     let mut web = Url::parse(&api_url.origin().ascii_serialization()).ok()?;
     web.set_host(Some(host)).ok()?;
@@ -209,6 +226,34 @@ mod tests {
             failure_for(&Method::POST, &url, StatusCode::PAYMENT_REQUIRED, quota).to_string(),
             "Your storage is full."
         );
+    }
+
+    #[test]
+    fn an_app_limit_refusal_links_to_billing_on_the_web_app_the_cli_targets() {
+        let body = r#"{"code":"active_app_limit_reached","error":"Your plan includes 15 active apps.","billingUrl":"/settings?tab=billing"}"#;
+        for (api, web) in [
+            ("https://api.app.maypop.ai", "https://app.maypop.ai"),
+            ("https://api.dev.maypop.ai", "https://dev.maypop.ai"),
+            ("http://localhost:3000", "http://localhost:1420"),
+            ("http://127.0.0.1:3200", "http://localhost:1620"),
+        ] {
+            let url = Url::parse(&format!("{api}/cli/apps")).unwrap();
+            assert_eq!(
+                failure_for(&Method::POST, &url, StatusCode::PAYMENT_REQUIRED, body).to_string(),
+                format!("Your plan includes 15 active apps. Upgrade at {web}/settings?tab=billing")
+            );
+        }
+    }
+
+    #[test]
+    fn a_loopback_api_on_an_unknown_port_has_no_guessed_web_origin() {
+        for api in [
+            "http://localhost",
+            "http://localhost:3050",
+            "http://127.0.0.1:4000",
+        ] {
+            assert_eq!(web_origin(&Url::parse(api).unwrap()), None, "{api}");
+        }
     }
 
     #[test]
